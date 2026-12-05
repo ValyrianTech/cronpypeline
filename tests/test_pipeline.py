@@ -5386,13 +5386,13 @@ class TestTickLockFailures:
 class TestTickRegistryResolutionFailure:
     """Tests for bad registry resolution returning ACTION_FAILED instead of tracebacks."""
 
-    def _make_bad_registry_pipeline(self, tmp_path):
+    def _make_bad_registry_pipeline(self, tmp_path, log_file=None):
         workspace = tmp_path / "workspace"
         workspace.mkdir()
         registry_file = tmp_path / "repos.json"
         registry_file.write_text(json.dumps({"other_key": []}))
 
-        config = PipelineConfig.from_dict({
+        config_dict = {
             "name": "test",
             "workspace_dir": str(workspace),
             "targets": {
@@ -5401,7 +5401,10 @@ class TestTickRegistryResolutionFailure:
                 "key": "repos",
             },
             "stages": [],
-        })
+        }
+        if log_file is not None:
+            config_dict["log_file"] = log_file
+        config = PipelineConfig.from_dict(config_dict)
         return Pipeline(config)
 
     def test_tick_bad_registry_returns_action_failed(self, tmp_path):
@@ -5420,6 +5423,37 @@ class TestTickRegistryResolutionFailure:
         assert results[0].status == TickResultStatus.ACTION_FAILED
         assert results[0].stage_id is None
         assert results[0].message.startswith("Unhandled ValueError")
+
+    def test_tick_bad_registry_logs_tick_start_and_end(self, tmp_path):
+        """A registry-load failure should still write tick_start/tick_end entries."""
+        pipeline = self._make_bad_registry_pipeline(tmp_path, log_file="execution.log")
+        result = pipeline.tick()
+        assert result.status == TickResultStatus.ACTION_FAILED
+
+        log_path = pipeline.workspace_dir / "execution.log"
+        assert log_path.exists()
+        lines = [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()]
+        events = {entry["event"] for entry in lines}
+        assert "tick_start" in events
+        assert "tick_end" in events
+        tick_end = next(entry for entry in lines if entry["event"] == "tick_end")
+        assert tick_end["final_status"] == "action_failed"
+
+    def test_tick_all_bad_registry_logs_tick_start_and_end(self, tmp_path):
+        """A registry-load failure in tick_all should still write tick_start/tick_end entries."""
+        pipeline = self._make_bad_registry_pipeline(tmp_path, log_file="execution.log")
+        results = pipeline.tick_all()
+        assert len(results) == 1
+        assert results[0].status == TickResultStatus.ACTION_FAILED
+
+        log_path = pipeline.workspace_dir / "execution.log"
+        assert log_path.exists()
+        lines = [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()]
+        events = {entry["event"] for entry in lines}
+        assert "tick_start" in events
+        assert "tick_end" in events
+        tick_end = next(entry for entry in lines if entry["event"] == "tick_end")
+        assert tick_end["final_status"] == "action_failed"
 
 
 class TestTickConfigFileDisabled:
