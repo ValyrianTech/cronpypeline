@@ -109,7 +109,7 @@ def _resolve_target_config(pipeline: Pipeline, target: str) -> dict[str, Any]:
     """
     try:
         targets = load_targets_with_config(pipeline.config.targets)
-    except (FileNotFoundError, KeyError, ValueError, json.JSONDecodeError) as e:
+    except (OSError, KeyError, ValueError) as e:
         print(f"Warning: could not load target registry: {e}", file=sys.stderr)
         return {}
     for t in targets:
