@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from cronpypeline.config import TargetSpec, TargetType
 
@@ -80,7 +80,7 @@ def load_targets(spec: TargetSpec | None) -> list[str]:
             raise FileNotFoundError(f"Registry file not found: {registry_path}")
 
         data = json.loads(registry_path.read_text())
-        items = _get_registry_items(data, spec.key, registry_path)
+        items = _get_registry_items(data, cast(str, spec.key), registry_path)
 
         if spec.filter:
             items = [item for item in items if _matches_filter(item, spec.filter)]
@@ -117,7 +117,7 @@ def load_targets_with_config(spec: TargetSpec | None) -> list[Target]:
             raise FileNotFoundError(f"Registry file not found: {registry_path}")
 
         data = json.loads(registry_path.read_text())
-        items = _get_registry_items(data, spec.key, registry_path)
+        items = _get_registry_items(data, cast(str, spec.key), registry_path)
 
         if spec.filter:
             items = [item for item in items if _matches_filter(item, spec.filter)]
