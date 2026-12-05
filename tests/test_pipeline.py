@@ -5414,21 +5414,34 @@ class TestTickRegistryResolutionFailure:
         assert result.status == TickResultStatus.ACTION_FAILED
         assert result.stage_id is None
         assert result.message.startswith("Unhandled ValueError")
+        assert result.stderr
+        assert "Traceback" in result.stderr
+        assert "ValueError" in result.stderr
+        assert "missing key 'repos'" in result.stderr
 
     def test_tick_all_bad_registry_returns_action_failed(self, tmp_path):
         """A registry missing its key should yield a 1-element ACTION_FAILED list."""
         pipeline = self._make_bad_registry_pipeline(tmp_path)
         results = pipeline.tick_all()
         assert len(results) == 1
-        assert results[0].status == TickResultStatus.ACTION_FAILED
-        assert results[0].stage_id is None
-        assert results[0].message.startswith("Unhandled ValueError")
+        result = results[0]
+        assert result.status == TickResultStatus.ACTION_FAILED
+        assert result.stage_id is None
+        assert result.message.startswith("Unhandled ValueError")
+        assert result.stderr
+        assert "Traceback" in result.stderr
+        assert "ValueError" in result.stderr
+        assert "missing key 'repos'" in result.stderr
 
     def test_tick_bad_registry_logs_tick_start_and_end(self, tmp_path):
         """A registry-load failure should still write tick_start/tick_end entries."""
         pipeline = self._make_bad_registry_pipeline(tmp_path, log_file="execution.log")
         result = pipeline.tick()
         assert result.status == TickResultStatus.ACTION_FAILED
+        assert result.stderr
+        assert "Traceback" in result.stderr
+        assert "ValueError" in result.stderr
+        assert "missing key 'repos'" in result.stderr
 
         log_path = pipeline.workspace_dir / "execution.log"
         assert log_path.exists()
@@ -5444,7 +5457,12 @@ class TestTickRegistryResolutionFailure:
         pipeline = self._make_bad_registry_pipeline(tmp_path, log_file="execution.log")
         results = pipeline.tick_all()
         assert len(results) == 1
-        assert results[0].status == TickResultStatus.ACTION_FAILED
+        result = results[0]
+        assert result.status == TickResultStatus.ACTION_FAILED
+        assert result.stderr
+        assert "Traceback" in result.stderr
+        assert "ValueError" in result.stderr
+        assert "missing key 'repos'" in result.stderr
 
         log_path = pipeline.workspace_dir / "execution.log"
         assert log_path.exists()
