@@ -38,13 +38,50 @@ def _matches_filter(item: dict[str, Any], filter_dict: dict[str, Any]) -> bool:
     return True
 
 
+def _get_registry_items(data: dict[str, Any], key: str, registry_path: Path) -> list[Any]:
+    """Return the registry items stored under ``key``.
+
+    :param data: Parsed registry JSON object.
+    :param key: Registry key holding the list of target items.
+    :param registry_path: Path to the registry file (used in error messages).
+    :returns: The list of registry items stored under ``key``.
+    :raises ValueError: If ``key`` is missing from the registry data.
+    """
+    try:
+        return data[key]
+    except KeyError as e:
+        raise ValueError(
+            f"Registry file {registry_path} is missing key {key!r}; "
+            f"available keys: {sorted(data)}"
+        ) from e
+
+
+def _load_registry_items_for_spec(spec: TargetSpec, registry_path: Path) -> list[Any]:
+    """Load the registry items for a REGISTRY :class:`TargetSpec`.
+
+    :param spec: TargetSpec for a REGISTRY target.
+    :param registry_path: Path to the registry file (used in error messages).
+    :returns: The list of registry items stored under ``spec.key``.
+    :raises ValueError: If ``spec.key`` is missing (None or empty), or if the
+        registry file is missing the configured key.
+    """
+    if not spec.key:
+        raise ValueError(
+            f"Registry target spec for {registry_path} is missing required 'key' field"
+        )
+
+    data = json.loads(registry_path.read_text())
+    return _get_registry_items(data, spec.key, registry_path)
+
+
 def load_targets(spec: TargetSpec | None) -> list[str]:
     """Load the list of target names from a TargetSpec.
 
     :param spec: TargetSpec configuration, or None for default single target.
     :returns: List of target name strings.
     :raises FileNotFoundError: If registry file is not found.
-    :raises ValueError: If the target type is unknown.
+    :raises ValueError: If the target type is unknown, the registry file is
+        missing the configured key, or the REGISTRY spec is missing its ``key``.
     """
     if spec is None:
         return ["."]
@@ -60,8 +97,7 @@ def load_targets(spec: TargetSpec | None) -> list[str]:
         if not registry_path.exists():
             raise FileNotFoundError(f"Registry file not found: {registry_path}")
 
-        data = json.loads(registry_path.read_text())
-        items = data[spec.key]
+        items = _load_registry_items_for_spec(spec, registry_path)
 
         if spec.filter:
             items = [item for item in items if _matches_filter(item, spec.filter)]
@@ -80,7 +116,8 @@ def load_targets_with_config(spec: TargetSpec | None) -> list[Target]:
     :param spec: TargetSpec configuration, or None for default single target.
     :returns: List of :class:`Target` objects with name and config.
     :raises FileNotFoundError: If registry file is not found.
-    :raises ValueError: If the target type is unknown.
+    :raises ValueError: If the target type is unknown, the registry file is
+        missing the configured key, or the REGISTRY spec is missing its ``key``.
     """
     if spec is None:
         return [Target(name=".", config={})]
@@ -96,8 +133,7 @@ def load_targets_with_config(spec: TargetSpec | None) -> list[Target]:
         if not registry_path.exists():
             raise FileNotFoundError(f"Registry file not found: {registry_path}")
 
-        data = json.loads(registry_path.read_text())
-        items = data[spec.key]
+        items = _load_registry_items_for_spec(spec, registry_path)
 
         if spec.filter:
             items = [item for item in items if _matches_filter(item, spec.filter)]

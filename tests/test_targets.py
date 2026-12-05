@@ -74,7 +74,17 @@ class TestRegistryTarget:
         registry_file.write_text(json.dumps(registry))
 
         spec = TargetSpec(type=TargetType.REGISTRY, file=str(registry_file), key="repos")
-        with pytest.raises(KeyError):
+        with pytest.raises(ValueError, match="missing key 'repos'") as excinfo:
+            load_targets(spec)
+        assert "other_key" in str(excinfo.value)
+
+    def test_load_registry_missing_key_field_raises(self, tmp_path):
+        registry = {"repos": []}
+        registry_file = tmp_path / "repos.json"
+        registry_file.write_text(json.dumps(registry))
+
+        spec = TargetSpec(type=TargetType.REGISTRY, file=str(registry_file), key=None)
+        with pytest.raises(ValueError, match="missing required 'key'"):
             load_targets(spec)
 
     def test_load_registry_with_multiple_filters(self, tmp_path):
@@ -231,4 +241,23 @@ class TestUnknownTargetType:
             key="repos",
         )
         with pytest.raises((FileNotFoundError, IOError)):
+            load_targets_with_config(spec)
+
+    def test_load_targets_with_config_missing_key_raises(self, tmp_path):
+        registry = {"other_key": []}
+        registry_file = tmp_path / "repos.json"
+        registry_file.write_text(json.dumps(registry))
+
+        spec = TargetSpec(type=TargetType.REGISTRY, file=str(registry_file), key="repos")
+        with pytest.raises(ValueError, match="missing key 'repos'") as excinfo:
+            load_targets_with_config(spec)
+        assert "other_key" in str(excinfo.value)
+
+    def test_load_targets_with_config_missing_key_field_raises(self, tmp_path):
+        registry = {"repos": []}
+        registry_file = tmp_path / "repos.json"
+        registry_file.write_text(json.dumps(registry))
+
+        spec = TargetSpec(type=TargetType.REGISTRY, file=str(registry_file), key=None)
+        with pytest.raises(ValueError, match="missing required 'key'"):
             load_targets_with_config(spec)
