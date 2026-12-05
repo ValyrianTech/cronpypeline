@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -448,9 +449,8 @@ class TestMarkerStateEdgeCases:
         )
         assert evaluate_trigger(trigger, tmp_path) is False
 
-    def test_os_error_returns_false(self, tmp_path):
+    def test_os_error_returns_false(self, tmp_path, monkeypatch):
         """OSError reading marker file should return False."""
-        import json
         data = {"status": "open"}
         (tmp_path / "task.json").write_text(json.dumps(data))
         trigger = TriggerCondition(
@@ -460,13 +460,12 @@ class TestMarkerStateEdgeCases:
             op="eq",
             value="open",
         )
-        # Make file unreadable
-        import os
-        os.chmod(tmp_path / "task.json", 0o000)
-        try:
-            assert evaluate_trigger(trigger, tmp_path) is False
-        finally:
-            os.chmod(tmp_path / "task.json", 0o644)
+
+        def _raise_os_error(*args, **kwargs):
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(Path, "read_text", _raise_os_error)
+        assert evaluate_trigger(trigger, tmp_path) is False
 
     def test_ne_operator(self, tmp_path):
         """ne operator should return True when field doesn't match."""
