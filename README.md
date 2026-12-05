@@ -519,6 +519,8 @@ With `repos.json`:
 
 Target names are validated to prevent path traversal. Target names containing `..` segments or absolute paths are rejected with a `ValueError`. This validation applies to `tick()`, `tick_all()`, `status()`, and the CLI `--reset-stage`/`--reset-target` options.
 
+A registry file that is missing the configured `key` raises a descriptive `ValueError` from `load_targets`/`load_targets_with_config` (listing the keys that *are* present) instead of an uncaught `KeyError`. The pipeline's tick paths (`tick()`, `tick_all()`) catch any exception raised while loading the target registry and surface it as an `ACTION_FAILED` `TickResult` with the traceback in `stderr`, so a misconfigured registry fails the tick gracefully instead of crashing the process. The CLI's target-config enrichment helper treats the same `ValueError` as a recoverable registry error, printing a warning and continuing.
+
 ## Failure handling
 
 Unhandled exceptions during a tick are caught and reported as an `ACTION_FAILED` `TickResult` with the correct target name, `stage_id=None`, and the traceback captured in `stderr`.
