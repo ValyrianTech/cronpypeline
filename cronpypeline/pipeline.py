@@ -432,8 +432,18 @@ class Pipeline:
         :returns: TickResult describing what happened.
         """
         # Determine targets with config
-        if target is None:
+        try:
             target_objs = load_targets_with_config(self.config.targets)
+        except Exception as e:  # noqa: BLE001
+            return TickResult(
+                target=target or "*",
+                stage_id=None,
+                status=TickResultStatus.ACTION_FAILED,
+                message=f"Unhandled {type(e).__name__}: {e}",
+                stderr=traceback.format_exc(),
+            )
+
+        if target is None:
             targets = [t.name for t in target_objs]
             for name in targets:
                 _validate_target_name(name)
@@ -443,8 +453,7 @@ class Pipeline:
             targets = [target]
             target_config_map = {target: {}}
             # Try to enrich config from registry
-            all_targets = load_targets_with_config(self.config.targets)
-            for t in all_targets:
+            for t in target_objs:
                 if t.name == target:
                     target_config_map[target] = t.config
                     break
@@ -498,7 +507,16 @@ class Pipeline:
         :param verbose: Verbose output.
         :returns: List of :class:`TickResult`, one per target that had work.
         """
-        target_objs = load_targets_with_config(self.config.targets)
+        try:
+            target_objs = load_targets_with_config(self.config.targets)
+        except Exception as e:  # noqa: BLE001
+            return [TickResult(
+                target="*",
+                stage_id=None,
+                status=TickResultStatus.ACTION_FAILED,
+                message=f"Unhandled {type(e).__name__}: {e}",
+                stderr=traceback.format_exc(),
+            )]
         targets = [t.name for t in target_objs]
         for name in targets:
             _validate_target_name(name)

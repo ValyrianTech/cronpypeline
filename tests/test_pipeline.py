@@ -5383,6 +5383,45 @@ class TestTickLockFailures:
             other_lock.release()
 
 
+class TestTickRegistryResolutionFailure:
+    """Tests for bad registry resolution returning ACTION_FAILED instead of tracebacks."""
+
+    def _make_bad_registry_pipeline(self, tmp_path):
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        registry_file = tmp_path / "repos.json"
+        registry_file.write_text(json.dumps({"other_key": []}))
+
+        config = PipelineConfig.from_dict({
+            "name": "test",
+            "workspace_dir": str(workspace),
+            "targets": {
+                "type": "registry",
+                "file": str(registry_file),
+                "key": "repos",
+            },
+            "stages": [],
+        })
+        return Pipeline(config)
+
+    def test_tick_bad_registry_returns_action_failed(self, tmp_path):
+        """A registry missing its key should yield ACTION_FAILED, not a traceback."""
+        pipeline = self._make_bad_registry_pipeline(tmp_path)
+        result = pipeline.tick()
+        assert result.status == TickResultStatus.ACTION_FAILED
+        assert result.stage_id is None
+        assert result.message.startswith("Unhandled ValueError")
+
+    def test_tick_all_bad_registry_returns_action_failed(self, tmp_path):
+        """A registry missing its key should yield a 1-element ACTION_FAILED list."""
+        pipeline = self._make_bad_registry_pipeline(tmp_path)
+        results = pipeline.tick_all()
+        assert len(results) == 1
+        assert results[0].status == TickResultStatus.ACTION_FAILED
+        assert results[0].stage_id is None
+        assert results[0].message.startswith("Unhandled ValueError")
+
+
 class TestTickConfigFileDisabled:
     """Tests for config_file enabled toggle."""
 
