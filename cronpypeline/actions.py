@@ -1062,6 +1062,24 @@ class ActionHandler:
             )
         return None
 
+    def _resolve_cwd(self, cwd: str, workspace_dir: Path) -> Path:
+        """Resolve a cwd string into an absolute, fully-resolved Path.
+
+        An absolute ``cwd`` is resolved as-is; a relative ``cwd`` is resolved
+        against ``workspace_dir``. The result is always absolute and symlink-free
+        so that the directory used for execution (``mkdir`` and
+        ``run_with_timeout``) is exactly the directory that ``_validate_cwd``
+        checks, regardless of the process's current working directory.
+
+        :param cwd: The working directory path to resolve.
+        :param workspace_dir: The workspace root directory.
+        :returns: The absolute, resolved working directory path.
+        """
+        cwd_path = Path(cwd)
+        if not cwd_path.is_absolute():
+            cwd_path = workspace_dir / cwd_path
+        return cwd_path.resolve()
+
     def _validate_script(self, script: str, workspace_dir: Path) -> ActionResult | None:
         """Validate that an explicit script path stays inside workspace_dir.
 
@@ -1149,14 +1167,15 @@ class CommandActionHandler(ActionHandler):
         except ValueError as e:
             return ActionResult(success=False, stderr=str(e), command=command_str)
 
-        result = self._validate_cwd(cwd, context.workspace_dir)
+        cwd_path = self._resolve_cwd(cwd, context.workspace_dir)
+        result = self._validate_cwd(str(cwd_path), context.workspace_dir)
         if result is not None:
             result.command = command_str
             return result
 
         timeout = action.timeout_seconds or 300  # Default to 5 minutes
 
-        Path(cwd).mkdir(parents=True, exist_ok=True)
+        cwd_path.mkdir(parents=True, exist_ok=True)
 
         try:
             cmd_args = shlex.split(cmd)
@@ -1166,7 +1185,7 @@ class CommandActionHandler(ActionHandler):
         try:
             proc = run_with_timeout(
                 cmd_args,
-                cwd=cwd,
+                cwd=str(cwd_path),
                 timeout=timeout,
                 env={**os.environ, **context.env},
             )
@@ -1218,7 +1237,8 @@ class SubprocessActionHandler(ActionHandler):
         except ValueError as e:
             return ActionResult(success=False, stderr=str(e), command=command_str)
 
-        result = self._validate_cwd(cwd, context.workspace_dir)
+        cwd_path = self._resolve_cwd(cwd, context.workspace_dir)
+        result = self._validate_cwd(str(cwd_path), context.workspace_dir)
         if result is not None:
             result.command = command_str
             return result
@@ -1235,12 +1255,12 @@ class SubprocessActionHandler(ActionHandler):
         else:
             cmd = [script] + list(args)
 
-        Path(cwd).mkdir(parents=True, exist_ok=True)
+        cwd_path.mkdir(parents=True, exist_ok=True)
 
         try:
             proc = run_with_timeout(
                 cmd,
-                cwd=cwd,
+                cwd=str(cwd_path),
                 timeout=timeout,
                 env={**os.environ, **context.env},
             )
