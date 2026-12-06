@@ -369,6 +369,26 @@ class TestCommandActionHandler:
         assert result.success is True
         assert str(tmp_path / "subdir") in result.stdout
 
+    def test_relative_cwd_executes_under_workspace(self, tmp_path, monkeypatch):
+        """A relative cwd is executed under workspace_dir, not the process CWD."""
+        workspace_dir = tmp_path / "workspace"
+        workspace_dir.mkdir()
+        launch_cwd = tmp_path / "launch_cwd"
+        launch_cwd.mkdir()
+        monkeypatch.chdir(launch_cwd)
+        action = ActionSpec(
+            type=ActionType.COMMAND,
+            params={"command": "pwd", "cwd": "reldir"},
+        )
+        ctx = TickContext(target="test", workspace_dir=workspace_dir, dry_run=False, verbose=False)
+        handler = CommandActionHandler()
+        result = handler.execute(action, ctx)
+        assert result.success is True
+        expected = (workspace_dir / "reldir").resolve()
+        assert str(expected) in result.stdout
+        assert expected.is_dir()
+        assert not (launch_cwd / "reldir").exists()
+
 
 class TestSubprocessActionHandler:
     """Tests for subprocess action handler."""
@@ -479,6 +499,28 @@ class TestSubprocessActionHandler:
         result = handler.execute(action, ctx)
         assert result.success is False
         assert "Template substitution failed" in result.stderr
+
+    def test_relative_cwd_executes_under_workspace(self, tmp_path, monkeypatch):
+        """A relative cwd is executed under workspace_dir, not the process CWD."""
+        workspace_dir = tmp_path / "workspace"
+        workspace_dir.mkdir()
+        launch_cwd = tmp_path / "launch_cwd"
+        launch_cwd.mkdir()
+        script = workspace_dir / "print_cwd.py"
+        script.write_text("import os; print(os.getcwd())\n")
+        monkeypatch.chdir(launch_cwd)
+        action = ActionSpec(
+            type=ActionType.SUBPROCESS,
+            params={"script": str(script), "args": [], "cwd": "subreldir"},
+        )
+        ctx = TickContext(target="test", workspace_dir=workspace_dir, dry_run=False, verbose=False)
+        handler = SubprocessActionHandler()
+        result = handler.execute(action, ctx)
+        assert result.success is True
+        expected = (workspace_dir / "subreldir").resolve()
+        assert str(expected) in result.stdout
+        assert expected.is_dir()
+        assert not (launch_cwd / "subreldir").exists()
 
 
 class TestSubprocessActionHandlerScriptValidation:
