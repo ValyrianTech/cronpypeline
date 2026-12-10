@@ -180,9 +180,12 @@ def flatten_target_config(ctx: dict[str, Any], target_config: dict[str, Any] | N
     Iterates ``target_config`` (treated as empty when ``None``), skipping the
     literal ``"target_config"`` key and any key for which
     :func:`is_sensitive_key` returns True (so secrets never reach marker
-    filenames, directories, or logs). Only non-conflicting keys are set:
-    ``ctx[k] = v`` is performed only when ``k`` is not already present in
-    ``ctx``, preserving any pre-existing base variables.
+    filenames, directories, or logs). Non-scalar (dict/list) surviving values
+    are recursively scrubbed via :func:`scrub_secrets_deep` before being
+    flattened, so nested credentials under a benign-named key never reach the
+    template namespace. Only non-conflicting keys are set: ``ctx[k] = v`` is
+    performed only when ``k`` is not already present in ``ctx``, preserving any
+    pre-existing base variables.
 
     :param ctx: Base context dict to flatten into (mutated in place).
     :param target_config: Per-target configuration dict, or ``None``.
@@ -191,6 +194,8 @@ def flatten_target_config(ctx: dict[str, Any], target_config: dict[str, Any] | N
     for k, v in (target_config or {}).items():
         if k == "target_config" or is_sensitive_key(str(k)):
             continue
+        if isinstance(v, (dict, list)):
+            v = scrub_secrets_deep(v)
         if k not in ctx:
             ctx[k] = v
     return ctx
