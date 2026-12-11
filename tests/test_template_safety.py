@@ -250,3 +250,20 @@ class TestFlattenTargetConfig:
         result = flatten_target_config(ctx, None)
         assert result is ctx
         assert ctx == {"target": "repo"}
+
+    def test_nested_secret_under_benign_key_is_scrubbed(self):
+        ctx: dict = {}
+        flatten_target_config(ctx, {"settings": {"api_key": "SECRET123"}, "name": "x"})
+        assert ctx["settings"] == {}
+        assert ctx["name"] == "x"
+        assert "SECRET123" not in repr(ctx)
+
+    def test_nested_secret_in_list_is_scrubbed(self):
+        ctx: dict = {}
+        flatten_target_config(ctx, {"items": [{"token": "T"}, {"name": "ok"}]})
+        assert ctx["items"] == [{}, {"name": "ok"}]
+
+    def test_benign_nested_keys_preserved(self):
+        ctx: dict = {}
+        flatten_target_config(ctx, {"settings": {"monkey": 1, "Accept": "json"}})
+        assert ctx["settings"] == {"monkey": 1, "Accept": "json"}
