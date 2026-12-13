@@ -2538,8 +2538,10 @@ def _effective_poll_cooldown(pr_data: dict[str, Any]) -> float:
     attempts have failed (``pr_poll_failures`` counter in the PR marker) the
     cooldown grows exponentially -- ``base * 2**failures`` -- capped at
     ``PR_POLL_MAX_COOLDOWN_SECONDS`` so a sustained GitHub outage does not
-    translate into a per-tick retry storm.  A malformed counter is treated as
-    zero so a corrupt marker can never wedge the trigger permanently.
+    translate into a per-tick retry storm.  The failure counter is saturated
+    (capped) before the exponentiation so a huge on-disk value cannot cause a
+    large big-integer allocation.  A malformed counter is treated as zero so a
+    corrupt marker can never wedge the trigger permanently.
 
     :param pr_data: Parsed ``pr_published.json`` contents.
     :returns: Effective cooldown in seconds.
@@ -2547,6 +2549,7 @@ def _effective_poll_cooldown(pr_data: dict[str, Any]) -> float:
     failures = pr_data.get("pr_poll_failures", 0)
     if not isinstance(failures, int) or failures < 0:
         failures = 0
+    failures = min(failures, 16)
     cooldown = PR_POLL_COOLDOWN_SECONDS * (2 ** failures)
     return min(cooldown, PR_POLL_MAX_COOLDOWN_SECONDS)
 
