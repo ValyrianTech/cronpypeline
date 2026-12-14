@@ -1312,6 +1312,35 @@ class TestCreateIssueAtomicClaim:
         with pytest.raises(ValueError, match="refusing to overwrite"):
             create_issue(tmp_path, {"id": "foo-bar", "status": "open"}, body="second")
 
+    def test_persistently_idless_file_raises_cannot_verify_ownership(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        def raise_file_exists(*args, **kwargs):
+            raise FileExistsError(17, "File exists")
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        reads = {"n": 0}
+
+        def always_idless(path):
+            reads["n"] += 1
+            return Issue(id=None, status="open")
+
+        monkeypatch.setattr(issue_store_mod, "_read_issue_file", always_idless)
+
+        sleeps = {"n": 0}
+
+        def record_sleep(seconds):
+            sleeps["n"] += 1
+
+        monkeypatch.setattr(issue_store_mod.time, "sleep", record_sleep)
+
+        with pytest.raises(ValueError, match="verify id ownership"):
+            create_issue(tmp_path, {"id": "poison", "status": "open"})
+
+        assert sleeps["n"] <= 10
+        assert reads["n"] <= 11
+
     def test_unreadable_fileexists_raises(self, tmp_path, monkeypatch):
         import cronpypeline.plugins.issue_store as issue_store_mod
 

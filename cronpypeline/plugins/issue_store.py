@@ -483,17 +483,17 @@ def create_issue(target_dir: Path | str | None = None, issue_data: dict[str, Any
         existing = _read_issue_file(path)
         # A concurrent process may have claimed the filename but not yet
         # finished writing it; the file briefly reads as empty (id is None).
-        for _ in range(100):
+        # Poll briefly (10 x 10 ms = ~0.1 s) so a poisoned filename doesn't
+        # stall every tick.
+        for _ in range(10):
             if existing is None or existing.id is not None:
                 break
             time.sleep(0.01)
             existing = _read_issue_file(path)
-        # existing is None means the file could not be read at all
-        # (OSError/UnicodeDecodeError), which polling will not fix, so refuse to
-        # overwrite. A readable file whose frontmatter parses with id is None is
-        # just a concurrent writer mid-write (empty/partial frontmatter), which
-        # the poll loop above waits out.
-        if existing is None:
+        # After the bounded wait, a file that is still unreadable (existing is
+        # None) or persistently id-less (existing.id is None) cannot be verified
+        # as belonging to this issue, so refuse to overwrite either way.
+        if existing is None or existing.id is None:
             raise ValueError(
                 f"Cannot read existing issue file {filename!r} to verify id ownership; refusing to overwrite."
             )
