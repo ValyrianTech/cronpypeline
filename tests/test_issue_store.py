@@ -1351,6 +1351,23 @@ class TestCreateIssueWriteFailureCleanup:
 
         assert not leftover.exists()
 
+    def test_write_failure_leaves_no_file_in_issues_dir(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        monkeypatch.setattr(
+            issue_store_mod.os,
+            "fdopen",
+            lambda fd, *args, **kwargs: _FailingWriteFile(fd),
+        )
+
+        issues_dir = tmp_path / ".SWE" / "issues"
+
+        with pytest.raises(OSError, match="disk full"):
+            create_issue(tmp_path, {"id": "boom", "status": "open"}, body="content")
+
+        assert not (issues_dir / "boom.md").exists()
+        assert list(issues_dir.glob("*")) == []
+
     def test_write_failure_unlink_file_not_found_still_raises(self, tmp_path, monkeypatch):
         import cronpypeline.plugins.issue_store as issue_store_mod
 
