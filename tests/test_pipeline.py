@@ -7724,3 +7724,70 @@ class TestSecretScrubbingInTickResult:
         assert "hunter2secret" not in result.message
         assert "hunter2secret" not in result.stderr
         assert "hunter2secret" not in str(result)
+
+
+class TestStatusTemplatedMarkers:
+    """Regression tests for status() resolving templated markers via per-target config."""
+
+    def test_status_resolves_templated_markers_from_registry(self, tmp_path):
+        """status() must resolve {slug} markers using per-target registry config."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        (workspace / "my-repo").mkdir()
+
+        registry = {"repos": [
+            {"name": "my-repo", "slug": "my-slug"},
+        ]}
+        registry_file = tmp_path / "repos.json"
+        registry_file.write_text(json.dumps(registry))
+
+        config = PipelineConfig.from_dict({
+            "name": "test",
+            "workspace_dir": str(workspace),
+            "targets": {
+                "type": "registry",
+                "file": str(registry_file),
+                "key": "repos",
+            },
+            "stages": [
+                {
+                    "id": "A0",
+                    "name": "Templated Step",
+                    "trigger": {"type": "file_exists", "path": "{slug}.md"},
+                    "action": {"type": "command", "params": {"command": "echo hi"}},
+                    "markers": {"completion": {"type": "file", "name": "{slug}.md"}},
+                },
+            ],
+        })
+        pipeline = Pipeline(config)
+        status = pipeline.status(targets=["my-repo"])
+        assert status["my-repo"]["A0"]["complete"] is False
+
+    def test_status_falls_back_when_registry_unloadable(self, tmp_path, monkeypatch):
+        """status() must not raise when the registry cannot be loaded."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        (workspace / "my-repo").mkdir()
+
+        def boom(*args, **kwargs):
+            raise ValueError("bad registry")
+
+        monkeypatch.setattr("cronpypeline.pipeline.load_targets_with_config", boom)
+
+        config = PipelineConfig.from_dict({
+            "name": "test",
+            "workspace_dir": str(workspace),
+            "targets": {"type": "static", "items": ["my-repo"]},
+            "stages": [
+                {
+                    "id": "A0",
+                    "name": "Plain Step",
+                    "trigger": {"type": "file_missing", "path": "a.md"},
+                    "action": {"type": "command", "params": {"command": "echo hi"}},
+                    "markers": {"completion": {"type": "file", "name": "a.md"}},
+                },
+            ],
+        })
+        pipeline = Pipeline(config)
+        status = pipeline.status(targets=["my-repo"])
+        assert status["my-repo"]["A0"]["complete"] is False

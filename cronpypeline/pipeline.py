@@ -1502,6 +1502,16 @@ class Pipeline:
         for name in targets:
             _validate_target_name(name)
 
+        # Resolve per-target config so flattened template vars (e.g. {slug})
+        # resolve exactly like they do on a tick. Fall back to an empty map if
+        # the registry cannot be loaded (status must remain a safe snapshot).
+        target_configs: dict[str, dict[str, Any]] = {}
+        try:
+            for t in load_targets_with_config(self.config.targets):
+                target_configs[t.name] = t.config
+        except Exception:  # noqa: BLE001
+            target_configs = {}
+
         current_mode = self._get_current_mode()
         active_stages = []
         for stage in self.config.stages:
@@ -1515,6 +1525,7 @@ class Pipeline:
         # Status is a read-only snapshot and must not mutate processing markers.
         state.derive(
             targets,
+            target_configs=target_configs,
             cleanup_orphans=False,
             marker_context_hook=self._marker_context_hook(),
         )
