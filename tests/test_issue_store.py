@@ -7,6 +7,8 @@ import pytest
 
 from cronpypeline.plugins.issue_store import (
     Issue,
+    _serialize_issue,
+    _write_issue_file as _store_write_issue_file,
     create_issue,
     finalize_issue_outcome,
     get_issue,
@@ -181,6 +183,38 @@ class TestParseFrontmatter:
         with pytest.warns(UserWarning, match="Content after closing quote"):
             fm, _ = parse_frontmatter("---\ntitle: 'Refactor: Module X' trailing\n---\n")
         assert fm["title"] == "Refactor: Module X"
+
+
+class TestSerializeIssue:
+    """Tests for _serialize_issue producing the full markdown document."""
+
+    def test_serialize_issue_returns_expected_document(self):
+        issue = Issue(id=1, status="open", attempts=0)
+        content = _serialize_issue(issue)
+        assert content == "---\nid: 1\nstatus: open\nattempts: 0\nlabels: []\n---\n"
+
+    def test_serialize_issue_includes_body(self):
+        issue = Issue(id="issue-1", status="open", body="Some issue description")
+        content = _serialize_issue(issue)
+        assert content == "---\nid: issue-1\nstatus: open\nattempts: 0\nlabels: []\n---\nSome issue description"
+
+    def test_write_issue_file_and_create_issue_produce_identical_content(self, tmp_path):
+        issue = Issue(id="issue-1", status="open", source="pipeline", attempts=0, body="Body text")
+
+        content = _serialize_issue(issue)
+        assert content.startswith("---\n")
+        assert content.endswith("---\nBody text")
+        assert "id: issue-1" in content
+        assert "source: pipeline" in content
+        assert "Body text" in content
+
+        write_path = tmp_path / "write" / ".SWE" / "issues" / "issue-1.md"
+        _store_write_issue_file(write_path, issue)
+
+        create_issue(tmp_path / "create", {"id": "issue-1", "status": "open", "source": "pipeline", "attempts": 0}, body="Body text")
+
+        created_path = tmp_path / "create" / ".SWE" / "issues" / "issue-1.md"
+        assert write_path.read_text(encoding="utf-8") == created_path.read_text(encoding="utf-8")
 
 
 class TestSerializeFrontmatter:
