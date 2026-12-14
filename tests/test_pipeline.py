@@ -7941,6 +7941,66 @@ class TestStatusTemplatedMarkers:
             for record in caplog.records
         )
 
+    def test_status_targets_none_falls_back_when_registry_file_missing(self, tmp_path, capsys):
+        """status(targets=None) must not raise on a missing registry file."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        pipeline = self._registry_pipeline(workspace, tmp_path / "missing.json")
+
+        status = pipeline.status()
+
+        assert isinstance(status, dict)
+        assert status == {}
+        assert "Warning: could not load target registry" in capsys.readouterr().err
+
+    def test_status_targets_none_falls_back_when_registry_key_missing(self, tmp_path, capsys):
+        """status(targets=None) must not raise when the registry key is missing."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        registry_file = tmp_path / "repos.json"
+        registry_file.write_text(json.dumps({"other": []}))
+        pipeline = self._registry_pipeline(workspace, registry_file, key="repos")
+
+        status = pipeline.status()
+
+        assert isinstance(status, dict)
+        assert status == {}
+        assert "Warning: could not load target registry" in capsys.readouterr().err
+
+    def test_status_targets_none_logs_warning_when_registry_file_missing(self, tmp_path, caplog):
+        """status(targets=None) must emit a WARNING log when the registry file is missing."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        pipeline = self._registry_pipeline(workspace, tmp_path / "missing.json")
+
+        with caplog.at_level(logging.WARNING, logger="cronpypeline.pipeline"):
+            status = pipeline.status()
+
+        assert status == {}
+        assert any(
+            record.levelno == logging.WARNING
+            and "Could not load target registry" in record.message
+            for record in caplog.records
+        )
+
+    def test_status_targets_none_logs_warning_when_registry_key_missing(self, tmp_path, caplog):
+        """status(targets=None) must emit a WARNING log when the registry key is missing."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        registry_file = tmp_path / "repos.json"
+        registry_file.write_text(json.dumps({"other": []}))
+        pipeline = self._registry_pipeline(workspace, registry_file, key="repos")
+
+        with caplog.at_level(logging.WARNING, logger="cronpypeline.pipeline"):
+            status = pipeline.status()
+
+        assert status == {}
+        assert any(
+            record.levelno == logging.WARNING
+            and "Could not load target registry" in record.message
+            for record in caplog.records
+        )
+
     def test_resolve_target_config_returns_matching_config(self, tmp_path, monkeypatch):
         """_resolve_target_config returns the matching target's config dict."""
         class FakeTarget:
