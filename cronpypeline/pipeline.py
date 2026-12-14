@@ -11,6 +11,7 @@ Each tick:
 
 import datetime
 import json
+import logging
 import random
 import string
 import sys
@@ -41,6 +42,8 @@ from cronpypeline.state import PipelineState, StageState, TargetState
 from cronpypeline.targets import load_targets_with_config
 from cronpypeline.template_safety import flatten_target_config
 from cronpypeline.triggers import evaluate_trigger, resolve_custom_callable
+
+logger = logging.getLogger(__name__)
 
 
 def _validate_target_name(target: str) -> str:
@@ -1512,6 +1515,7 @@ class Pipeline:
             registry_targets = load_targets_with_config(self.config.targets)
         except (OSError, KeyError, ValueError) as e:
             print(f"Warning: could not load target registry: {e}", file=sys.stderr)
+            logger.warning("Could not load target registry %r: %s", self.config.targets, e)
             registry_targets = []
         for t in registry_targets:
             target_configs[t.name] = t.config
@@ -1561,7 +1565,8 @@ class Pipeline:
         """
         try:
             targets = load_targets_with_config(self.config.targets)
-        except Exception:  # noqa: BLE001
+        except (OSError, KeyError, ValueError) as e:
+            logger.warning("Could not load target registry %r: %s", self.config.targets, e)
             return {}
         for t in targets:
             if t.name == target:
