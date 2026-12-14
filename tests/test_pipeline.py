@@ -7763,8 +7763,85 @@ class TestStatusTemplatedMarkers:
         status = pipeline.status(targets=["my-repo"])
         assert status["my-repo"]["A0"]["complete"] is False
 
-    def test_status_falls_back_when_registry_unloadable(self, tmp_path, monkeypatch):
-        """status() must not raise when the registry cannot be loaded."""
+    @staticmethod
+    def _registry_stage():
+        return {
+            "id": "A0",
+            "name": "Plain Step",
+            "trigger": {"type": "file_missing", "path": "a.md"},
+            "action": {"type": "command", "params": {"command": "echo hi"}},
+            "markers": {"completion": {"type": "file", "name": "a.md"}},
+        }
+
+    def _registry_pipeline(self, workspace, registry_file, key="repos"):
+        config = PipelineConfig.from_dict({
+            "name": "test",
+            "workspace_dir": str(workspace),
+            "targets": {
+                "type": "registry",
+                "file": str(registry_file),
+                "key": key,
+            },
+            "stages": [self._registry_stage()],
+        })
+        return Pipeline(config)
+
+    def test_status_falls_back_when_registry_file_missing(self, tmp_path, capsys):
+        """status(targets=None) must not raise on a missing registry file."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        pipeline = self._registry_pipeline(workspace, tmp_path / "missing.json")
+
+        status = pipeline.status()
+
+        assert isinstance(status, dict)
+        assert status == {}
+        assert "Warning: could not load target registry" in capsys.readouterr().err
+
+    def test_status_falls_back_when_registry_key_missing(self, tmp_path, capsys):
+        """status(targets=None) must not raise when the registry key is missing."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        registry_file = tmp_path / "repos.json"
+        registry_file.write_text(json.dumps({"other": []}))
+        pipeline = self._registry_pipeline(workspace, registry_file, key="repos")
+
+        status = pipeline.status()
+
+        assert isinstance(status, dict)
+        assert status == {}
+        assert "Warning: could not load target registry" in capsys.readouterr().err
+
+    def test_status_explicit_targets_fall_back_when_registry_file_missing(self, tmp_path, capsys):
+        """status(targets=[...]) must not raise on a missing registry file."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        (workspace / "my-repo").mkdir()
+        pipeline = self._registry_pipeline(workspace, tmp_path / "missing.json")
+
+        status = pipeline.status(targets=["my-repo"])
+
+        assert isinstance(status, dict)
+        assert status["my-repo"]["A0"]["complete"] is False
+        assert "Warning: could not load target registry" in capsys.readouterr().err
+
+    def test_status_explicit_targets_fall_back_when_registry_key_missing(self, tmp_path, capsys):
+        """status(targets=[...]) must not raise when the registry key is missing."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        (workspace / "my-repo").mkdir()
+        registry_file = tmp_path / "repos.json"
+        registry_file.write_text(json.dumps({"other": []}))
+        pipeline = self._registry_pipeline(workspace, registry_file, key="repos")
+
+        status = pipeline.status(targets=["my-repo"])
+
+        assert isinstance(status, dict)
+        assert status["my-repo"]["A0"]["complete"] is False
+        assert "Warning: could not load target registry" in capsys.readouterr().err
+
+    def test_status_falls_back_when_registry_unloadable(self, tmp_path, monkeypatch, capsys):
+        """status() must not raise when the registry raises ValueError."""
         workspace = tmp_path / "workspace"
         workspace.mkdir()
         (workspace / "my-repo").mkdir()
@@ -7778,16 +7855,43 @@ class TestStatusTemplatedMarkers:
             "name": "test",
             "workspace_dir": str(workspace),
             "targets": {"type": "static", "items": ["my-repo"]},
-            "stages": [
-                {
-                    "id": "A0",
-                    "name": "Plain Step",
-                    "trigger": {"type": "file_missing", "path": "a.md"},
-                    "action": {"type": "command", "params": {"command": "echo hi"}},
-                    "markers": {"completion": {"type": "file", "name": "a.md"}},
-                },
-            ],
+            "stages": [self._registry_stage()],
         })
         pipeline = Pipeline(config)
         status = pipeline.status(targets=["my-repo"])
         assert status["my-repo"]["A0"]["complete"] is False
+        assert "Warning: could not load target registry" in capsys.readouterr().err
+
+    def test_status_resolves_targets_from_working_registry(self, tmp_path):
+        """status(targets=None) must resolve the target list from a working registry."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        (workspace / "repo1").mkdir()
+        (workspace / "repo2").mkdir()
+        registry_file = tmp_path / "repos.json"
+        registry_file.write_text(json.dumps({"repos": [
+            {"name": "repo1", "slug": "one"},
+            {"name": "repo2", "slug": "two"},
+        ]}))
+        pipeline = self._registry_pipeline(workspace, registry_file)
+
+        status = pipeline.status()
+
+        assert set(status.keys()) == {"repo1", "repo2"}
+        assert status["repo1"]["A0"]["complete"] is False
+        assert status["repo2"]["A0"]["complete"] is False
+
+    def test_status_rejects_traversal_target_before_registry_load(self, tmp_path):
+        """status(targets=['../etc']) must raise ValueError before touching the registry."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+
+        config = PipelineConfig.from_dict({
+            "name": "test",
+            "workspace_dir": str(workspace),
+            "targets": {"type": "registry", "file": str(tmp_path / "missing.json"), "key": "repos"},
+            "stages": [],
+        })
+        pipeline = Pipeline(config)
+        with pytest.raises(ValueError):
+            pipeline.status(targets=["../etc"])
