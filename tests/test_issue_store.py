@@ -1,6 +1,6 @@
 """Tests for cronpypeline.plugins.issue_store — SWE issue store with YAML frontmatter."""
 
-import multiprocessing
+import multiprocessing  # noqa: I001
 from pathlib import Path
 
 import pytest
@@ -8,6 +8,7 @@ import pytest
 from cronpypeline.plugins.issue_store import (
     Issue,
     _serialize_issue,
+    _write_issue_file as _store_write_issue_file,
     create_issue,
     finalize_issue_outcome,
     get_issue,
@@ -16,9 +17,6 @@ from cronpypeline.plugins.issue_store import (
     parse_frontmatter,
     serialize_frontmatter,
     set_issue_status,
-)
-from cronpypeline.plugins.issue_store import (
-    _write_issue_file as _store_write_issue_file,
 )
 
 
