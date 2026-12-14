@@ -503,7 +503,12 @@ def create_issue(target_dir: Path | str | None = None, issue_data: dict[str, Any
                 f"already used by issue id {existing.id!r}; refusing to overwrite "
                 "existing issue."
             )
-        return existing
+        # Same id: the pre-existing file belongs to this issue. Overwrite it with
+        # the freshly serialized content (new status/body/metadata) so callers can
+        # re-queue work under the same id. The O_EXCL claim failed because the file
+        # already exists, so a plain atomic write is appropriate here.
+        write_text_atomic(path, content)
+        return issue
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(content)
