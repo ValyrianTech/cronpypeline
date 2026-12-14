@@ -8,8 +8,10 @@ This module uses a simple built-in frontmatter parser (no external YAML dependen
 """
 
 import argparse
+import os
 import re
 import sys
+import time
 import warnings
 from dataclasses import dataclass
 from dataclasses import field as dc_field
@@ -463,8 +465,22 @@ def create_issue(target_dir: Path | str | None = None, issue_data: dict[str, Any
     path = (issues_dir / filename).resolve()
     if not path.is_relative_to(issues_dir.resolve()):
         raise ValueError(f"Issue path escapes issues directory: {filename}")
-    if path.exists():
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fm = issue.to_dict()
+    body_text = fm.pop("body", "")
+    fm_text = serialize_frontmatter(fm)
+    content = f"---\n{fm_text}---\n{body_text}"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
         existing = _read_issue_file(path)
+        # A concurrent process may have claimed the filename but not yet
+        # finished writing it; the file briefly reads as empty (id is None).
+        for _ in range(100):
+            if existing is None or existing.id is not None:
+                break
+            time.sleep(0.01)
+            existing = _read_issue_file(path)
         if existing is None:
             raise ValueError(
                 f"Cannot read existing issue file {filename!r} to verify id ownership; refusing to overwrite."
@@ -475,7 +491,9 @@ def create_issue(target_dir: Path | str | None = None, issue_data: dict[str, Any
                 f"already used by issue id {existing.id!r}; refusing to overwrite "
                 "existing issue."
             )
-    _write_issue_file(path, issue)
+        return existing
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(content)
     return issue
 
 

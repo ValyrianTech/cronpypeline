@@ -1,5 +1,6 @@
 """Tests for cronpypeline.plugins.issue_store — SWE issue store with YAML frontmatter."""
 
+import multiprocessing
 from pathlib import Path
 
 import pytest
@@ -1163,3 +1164,115 @@ class TestNewlineInjectionRoundTrip:
         loaded = get_issue(tmp_path, 'clean')
         assert loaded.status == 'open'
         assert loaded.github_url == 'https://github.com/o/r/issues/1'
+
+
+def _concurrent_create_worker(args):
+    """Top-level worker for the concurrency test (must be picklable)."""
+    target_dir, issue_id, body = args
+    issue = create_issue(target_dir, {"id": issue_id, "status": "open"}, body=body)
+    return issue.body
+
+
+class TestCreateIssueAtomicClaim:
+    """Atomic O_EXCL claim: idempotent same-id, collision, and unreadable paths."""
+
+    def test_same_id_fileexists_returns_existing_idempotent(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        first = create_issue(tmp_path, {"id": "same-id", "status": "open"}, body="first body")
+        assert first.body == "first body"
+
+        def raise_file_exists(*args, **kwargs):
+            raise FileExistsError(17, "File exists")
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        second = create_issue(tmp_path, {"id": "same-id", "status": "open"}, body="second body")
+        assert second.id == "same-id"
+        assert second.body == "first body"
+
+        path = tmp_path / ".SWE" / "issues" / "same-id.md"
+        content = path.read_text(encoding="utf-8")
+        assert "first body" in content
+        assert "second body" not in content
+
+    def test_same_id_partial_write_retries_until_id_available(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        create_issue(tmp_path, {"id": "race-id", "status": "open"}, body="winner body")
+
+        def raise_file_exists(*args, **kwargs):
+            raise FileExistsError(17, "File exists")
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        real_read = issue_store_mod._read_issue_file
+        calls = {"n": 0}
+
+        def partial_then_real(path):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return Issue(id=None, status="open")
+            return real_read(path)
+
+        monkeypatch.setattr(issue_store_mod, "_read_issue_file", partial_then_real)
+
+        result = create_issue(tmp_path, {"id": "race-id", "status": "open"}, body="loser body")
+
+        assert calls["n"] == 2
+        assert result.id == "race-id"
+        assert result.body == "winner body"
+
+    def test_different_id_fileexists_raises(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        create_issue(tmp_path, {"id": "foo/bar", "status": "open"}, body="first")
+
+        def raise_file_exists(*args, **kwargs):
+            raise FileExistsError(17, "File exists")
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        with pytest.raises(ValueError, match="refusing to overwrite"):
+            create_issue(tmp_path, {"id": "foo-bar", "status": "open"}, body="second")
+
+    def test_unreadable_fileexists_raises(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        issues_dir = tmp_path / ".SWE" / "issues"
+        issues_dir.mkdir(parents=True)
+        (issues_dir / "issue-1.md").write_bytes(b'---\nid: 1\n---\n\xff\xfe invalid')
+
+        def raise_file_exists(*args, **kwargs):
+            raise FileExistsError(17, "File exists")
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        with pytest.raises(ValueError, match="refusing to overwrite"):
+            create_issue(tmp_path, {"id": "issue-1", "status": "open"})
+
+
+class TestCreateIssueConcurrency:
+    """Two real OS processes racing to create the same issue id must not lose data."""
+
+    def test_concurrent_create_same_id_single_file(self, tmp_path):
+        bodies = ["body-from-process-a", "body-from-process-b"]
+        assert _concurrent_create_worker(
+            (str(tmp_path / "inproc"), "concurrent-issue", bodies[0])
+        ) == bodies[0]
+        with multiprocessing.Pool(processes=2) as pool:
+            results = pool.map(
+                _concurrent_create_worker,
+                [(str(tmp_path), "concurrent-issue", b) for b in bodies],
+            )
+
+        assert len(results) == 2
+        assert all(r in bodies for r in results)
+
+        issues_dir = tmp_path / ".SWE" / "issues"
+        md_files = list(issues_dir.glob("*.md"))
+        assert len(md_files) == 1
+        assert md_files[0].name == "concurrent-issue.md"
+
+        content = md_files[0].read_text(encoding="utf-8")
+        assert any(b in content for b in bodies)
