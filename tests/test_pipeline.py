@@ -1,6 +1,7 @@
 """Tests for cronpypeline.pipeline — Pipeline class, tick() orchestration."""
 
 import json
+import logging
 import os
 import sys
 import time
@@ -7895,3 +7896,109 @@ class TestStatusTemplatedMarkers:
         pipeline = Pipeline(config)
         with pytest.raises(ValueError):
             pipeline.status(targets=["../etc"])
+
+    def test_status_logs_warning_when_registry_missing(self, tmp_path, caplog):
+        """status(targets=None) must emit a WARNING log when the registry is missing."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        pipeline = self._registry_pipeline(workspace, tmp_path / "missing.json")
+
+        with caplog.at_level(logging.WARNING, logger="cronpypeline.pipeline"):
+            pipeline.status()
+
+        assert any(
+            record.levelno == logging.WARNING
+            and "Could not load target registry" in record.message
+            for record in caplog.records
+        )
+
+    def test_status_logs_warning_on_registry_value_error(self, tmp_path, monkeypatch, caplog):
+        """status(targets=[...]) must emit a WARNING log when the registry raises ValueError."""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        (workspace / "my-repo").mkdir()
+
+        def boom(*args, **kwargs):
+            raise ValueError("bad registry")
+
+        monkeypatch.setattr("cronpypeline.pipeline.load_targets_with_config", boom)
+
+        config = PipelineConfig.from_dict({
+            "name": "test",
+            "workspace_dir": str(workspace),
+            "targets": {"type": "static", "items": ["my-repo"]},
+            "stages": [self._registry_stage()],
+        })
+        pipeline = Pipeline(config)
+
+        with caplog.at_level(logging.WARNING, logger="cronpypeline.pipeline"):
+            status = pipeline.status(targets=["my-repo"])
+
+        assert status["my-repo"]["A0"]["complete"] is False
+        assert any(
+            record.levelno == logging.WARNING
+            and "Could not load target registry" in record.message
+            for record in caplog.records
+        )
+
+    def test_resolve_target_config_returns_matching_config(self, tmp_path, monkeypatch):
+        """_resolve_target_config returns the matching target's config dict."""
+        class FakeTarget:
+            def __init__(self, name, config):
+                self.name = name
+                self.config = config
+
+        monkeypatch.setattr(
+            "cronpypeline.pipeline.load_targets_with_config",
+            lambda spec: [FakeTarget("x", {"a": 1})],
+        )
+        config = PipelineConfig.from_dict({
+            "name": "test",
+            "workspace_dir": str(tmp_path),
+            "stages": [],
+        })
+        pipeline = Pipeline(config)
+        assert pipeline._resolve_target_config("x") == {"a": 1}
+
+    def test_resolve_target_config_unknown_target_returns_empty(self, tmp_path, monkeypatch):
+        """_resolve_target_config returns {} for an unknown target name."""
+        class FakeTarget:
+            def __init__(self, name, config):
+                self.name = name
+                self.config = config
+
+        monkeypatch.setattr(
+            "cronpypeline.pipeline.load_targets_with_config",
+            lambda spec: [FakeTarget("x", {"a": 1})],
+        )
+        config = PipelineConfig.from_dict({
+            "name": "test",
+            "workspace_dir": str(tmp_path),
+            "stages": [],
+        })
+        pipeline = Pipeline(config)
+        assert pipeline._resolve_target_config("unknown") == {}
+
+    def test_resolve_target_config_logs_warning_on_recoverable_error(
+        self, tmp_path, monkeypatch, caplog,
+    ):
+        """_resolve_target_config returns {} and logs a WARNING on a recoverable error."""
+        def boom(spec):
+            raise ValueError("nope")
+
+        monkeypatch.setattr("cronpypeline.pipeline.load_targets_with_config", boom)
+        config = PipelineConfig.from_dict({
+            "name": "test",
+            "workspace_dir": str(tmp_path),
+            "stages": [],
+        })
+        pipeline = Pipeline(config)
+
+        with caplog.at_level(logging.WARNING, logger="cronpypeline.pipeline"):
+            assert pipeline._resolve_target_config("x") == {}
+
+        assert any(
+            record.levelno == logging.WARNING
+            and "Could not load target registry" in record.message
+            for record in caplog.records
+        )
