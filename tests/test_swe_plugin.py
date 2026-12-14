@@ -8026,6 +8026,50 @@ class TestRunDiagnosticWrappers:
             run_a7_coverage(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
         assert captured["action"].params["command"] == "pytest --cov=cronpypeline --cov-report=term-missing"
 
+    def test_run_a7_coverage_deletes_stale_coverage_file(self, tmp_path):
+        target = _make_target_dir(tmp_path)
+        stale = target / ".coverage"
+        stale.write_text("sqlite")
+        ctx = _make_tick_context(target)
+        captured, fake = self._capture()
+        with patch("cronpypeline.plugins.swe_diagnostics.run_diagnostic", side_effect=fake):
+            run_a7_coverage(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
+        assert not stale.exists()
+        assert "action" in captured
+
+    def test_run_a7_coverage_deletes_coverage_shards(self, tmp_path):
+        target = _make_target_dir(tmp_path)
+        shard = target / ".coverage.hostname.12345.67890"
+        shard.write_text("sqlite")
+        ctx = _make_tick_context(target)
+        captured, fake = self._capture()
+        with patch("cronpypeline.plugins.swe_diagnostics.run_diagnostic", side_effect=fake):
+            run_a7_coverage(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
+        assert not shard.exists()
+        assert "action" in captured
+
+    def test_run_a7_coverage_cleanup_is_fail_soft(self, tmp_path):
+        target = _make_target_dir(tmp_path)
+        (target / ".coverage").mkdir()
+        (target / ".coverage.shard").mkdir()
+        ctx = _make_tick_context(target)
+        captured, fake = self._capture()
+        with patch("cronpypeline.plugins.swe_diagnostics.run_diagnostic", side_effect=fake):
+            result = run_a7_coverage(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
+        assert result.success is True
+        assert "action" in captured
+
+    def test_run_a7_coverage_skips_cleanup_in_dry_run(self, tmp_path):
+        target = _make_target_dir(tmp_path)
+        stale = target / ".coverage"
+        stale.write_text("sqlite")
+        ctx = _make_tick_context(target, dry_run=True)
+        captured, fake = self._capture()
+        with patch("cronpypeline.plugins.swe_diagnostics.run_diagnostic", side_effect=fake):
+            run_a7_coverage(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
+        assert stale.exists()
+        assert "action" in captured
+
     def test_run_a5_bandit_uses_security_cmd(self, tmp_path):
         target = _make_target_dir(tmp_path)
         ctx = _make_tick_context(target, security_cmd="bandit -r .")

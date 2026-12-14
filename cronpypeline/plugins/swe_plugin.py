@@ -3214,6 +3214,18 @@ def run_a7_coverage(action: ActionSpec, context: TickContext) -> ActionResult:
         timeout_seconds=action.timeout_seconds,
         produces=action.produces,
     )
+
+    if not getattr(context, "dry_run", False):
+        try:
+            (context.target_dir / ".coverage").unlink(missing_ok=True)
+        except OSError:
+            pass
+        try:
+            for shard in context.target_dir.glob(".coverage.*"):
+                shard.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     return run_diagnostic(action, context)
 
 
