@@ -1210,33 +1210,70 @@ def _concurrent_create_worker(args):
 class TestCreateIssueAtomicClaim:
     """Atomic O_EXCL claim: idempotent same-id, collision, and unreadable paths."""
 
-    def test_same_id_fileexists_returns_existing_idempotent(self, tmp_path, monkeypatch):
+    def test_same_id_fileexists_overwrites(self, tmp_path, monkeypatch):
         import cronpypeline.plugins.issue_store as issue_store_mod
 
         first = create_issue(tmp_path, {"id": "same-id", "status": "open"}, body="first body")
         assert first.body == "first body"
 
+        real_open = issue_store_mod.os.open
+
         def raise_file_exists(*args, **kwargs):
-            raise FileExistsError(17, "File exists")
+            flags = args[1] if len(args) > 1 else kwargs.get("flags", 0)
+            if flags & issue_store_mod.os.O_WRONLY:
+                raise FileExistsError(17, "File exists")
+            return real_open(*args, **kwargs)
 
         monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
 
         second = create_issue(tmp_path, {"id": "same-id", "status": "open"}, body="second body")
         assert second.id == "same-id"
-        assert second.body == "first body"
+        assert second.body == "second body"
 
         path = tmp_path / ".SWE" / "issues" / "same-id.md"
         content = path.read_text(encoding="utf-8")
-        assert "first body" in content
-        assert "second body" not in content
+        assert "second body" in content
+        assert "first body" not in content
+
+    def test_same_id_overwrites_status_and_body(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        create_issue(tmp_path, {"id": "same-id", "status": "discarded"}, body="old body")
+
+        real_open = issue_store_mod.os.open
+
+        def raise_file_exists(*args, **kwargs):
+            flags = args[1] if len(args) > 1 else kwargs.get("flags", 0)
+            if flags & issue_store_mod.os.O_WRONLY:
+                raise FileExistsError(17, "File exists")
+            return real_open(*args, **kwargs)
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        result = create_issue(tmp_path, {"id": "same-id", "status": "open"}, body="new body")
+        assert result.id == "same-id"
+        assert result.status == "open"
+        assert result.body == "new body"
+
+        path = tmp_path / ".SWE" / "issues" / "same-id.md"
+        content = path.read_text(encoding="utf-8")
+        assert "status: open" in content
+        assert "status: discarded" not in content
+        assert "new body" in content
+        assert "old body" not in content
 
     def test_same_id_partial_write_retries_until_id_available(self, tmp_path, monkeypatch):
         import cronpypeline.plugins.issue_store as issue_store_mod
 
         create_issue(tmp_path, {"id": "race-id", "status": "open"}, body="winner body")
 
+        real_open = issue_store_mod.os.open
+
         def raise_file_exists(*args, **kwargs):
-            raise FileExistsError(17, "File exists")
+            flags = args[1] if len(args) > 1 else kwargs.get("flags", 0)
+            if flags & issue_store_mod.os.O_WRONLY:
+                raise FileExistsError(17, "File exists")
+            return real_open(*args, **kwargs)
 
         monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
 
@@ -1255,7 +1292,12 @@ class TestCreateIssueAtomicClaim:
 
         assert calls["n"] == 2
         assert result.id == "race-id"
-        assert result.body == "winner body"
+        assert result.body == "loser body"
+
+        path = tmp_path / ".SWE" / "issues" / "race-id.md"
+        content = path.read_text(encoding="utf-8")
+        assert "loser body" in content
+        assert "winner body" not in content
 
     def test_different_id_fileexists_raises(self, tmp_path, monkeypatch):
         import cronpypeline.plugins.issue_store as issue_store_mod
