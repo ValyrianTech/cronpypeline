@@ -488,6 +488,11 @@ def create_issue(target_dir: Path | str | None = None, issue_data: dict[str, Any
                 break
             time.sleep(0.01)
             existing = _read_issue_file(path)
+        # existing is None means the file could not be read at all
+        # (OSError/UnicodeDecodeError), which polling will not fix, so refuse to
+        # overwrite. A readable file whose frontmatter parses with id is None is
+        # just a concurrent writer mid-write (empty/partial frontmatter), which
+        # the poll loop above waits out.
         if existing is None:
             raise ValueError(
                 f"Cannot read existing issue file {filename!r} to verify id ownership; refusing to overwrite."
