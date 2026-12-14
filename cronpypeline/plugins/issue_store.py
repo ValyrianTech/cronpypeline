@@ -365,6 +365,19 @@ def _read_issue_file(path: Path) -> Issue | None:
     return Issue.from_dict(fm)
 
 
+def _serialize_issue(issue: Issue) -> str:
+    """Serialize an issue to a full markdown document with frontmatter.
+
+    :param issue: Issue instance to serialize.
+    :returns: The full markdown document string (``---`` frontmatter
+        delimiters followed by the body).
+    """
+    fm = issue.to_dict()
+    body = fm.pop("body", "")
+    fm_text = serialize_frontmatter(fm)
+    return f"---\n{fm_text}---\n{body}"
+
+
 def _write_issue_file(path: Path, issue: Issue) -> None:
     """Write an issue to a file with frontmatter.
 
@@ -372,10 +385,7 @@ def _write_issue_file(path: Path, issue: Issue) -> None:
     :param issue: Issue instance to serialize.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    fm = issue.to_dict()
-    body = fm.pop("body", "")
-    fm_text = serialize_frontmatter(fm)
-    write_text_atomic(path, f"---\n{fm_text}---\n{body}")
+    write_text_atomic(path, _serialize_issue(issue))
 
 
 def load_issues(target_dir: Path | str | None = None) -> list[Issue]:
@@ -466,10 +476,7 @@ def create_issue(target_dir: Path | str | None = None, issue_data: dict[str, Any
     if not path.is_relative_to(issues_dir.resolve()):
         raise ValueError(f"Issue path escapes issues directory: {filename}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    fm = issue.to_dict()
-    body_text = fm.pop("body", "")
-    fm_text = serialize_frontmatter(fm)
-    content = f"---\n{fm_text}---\n{body_text}"
+    content = _serialize_issue(issue)
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
     except FileExistsError:
