@@ -13,6 +13,7 @@ import datetime
 import json
 import random
 import string
+import sys
 import time
 import traceback
 from dataclasses import dataclass, replace
@@ -37,7 +38,7 @@ from cronpypeline.markers import (
     read_marker,
 )
 from cronpypeline.state import PipelineState, StageState, TargetState
-from cronpypeline.targets import load_targets, load_targets_with_config
+from cronpypeline.targets import load_targets_with_config
 from cronpypeline.template_safety import flatten_target_config
 from cronpypeline.triggers import evaluate_trigger, resolve_custom_callable
 
@@ -1496,21 +1497,28 @@ class Pipeline:
         :param targets: Optional list of target names to check. If None, checks all.
         :returns: Dict mapping target names to stage state dicts.
         """
-        if targets is None:
-            targets = load_targets(self.config.targets)
-
-        for name in targets:
-            _validate_target_name(name)
+        if targets is not None:
+            for name in targets:
+                _validate_target_name(name)
 
         # Resolve per-target config so flattened template vars (e.g. {slug})
-        # resolve exactly like they do on a tick. Fall back to an empty map if
-        # the registry cannot be loaded (status must remain a safe snapshot).
+        # resolve exactly like they do on a tick. The registry is loaded exactly
+        # once; if it cannot be loaded (missing file, missing key, or malformed
+        # JSON), a warning is printed to stderr and status degrades to a safe
+        # snapshot (an empty target list / config map).
         target_configs: dict[str, dict[str, Any]] = {}
+        target_names: list[str] = list(targets) if targets is not None else []
         try:
-            for t in load_targets_with_config(self.config.targets):
-                target_configs[t.name] = t.config
-        except Exception:  # noqa: BLE001
-            target_configs = {}
+            registry_targets = load_targets_with_config(self.config.targets)
+        except (OSError, KeyError, ValueError) as e:
+            print(f"Warning: could not load target registry: {e}", file=sys.stderr)
+            registry_targets = []
+        for t in registry_targets:
+            target_configs[t.name] = t.config
+        if targets is None:
+            target_names = [t.name for t in registry_targets]
+            for name in target_names:
+                _validate_target_name(name)
 
         current_mode = self._get_current_mode()
         active_stages = []
@@ -1524,7 +1532,7 @@ class Pipeline:
         state = PipelineState(workspace_dir=self.workspace_dir, stages=active_stages)
         # Status is a read-only snapshot and must not mutate processing markers.
         state.derive(
-            targets,
+            target_names,
             target_configs=target_configs,
             cleanup_orphans=False,
             marker_context_hook=self._marker_context_hook(),
