@@ -1276,3 +1276,63 @@ class TestCreateIssueConcurrency:
 
         content = md_files[0].read_text(encoding="utf-8")
         assert any(b in content for b in bodies)
+
+
+class _FailingWriteFile:
+    """Fake file object whose write() raises, for failure-injection tests."""
+
+    def __init__(self, fd):
+        self._fd = fd
+
+    def write(self, content):
+        raise OSError("disk full")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class TestCreateIssueWriteFailureCleanup:
+    """create_issue must unlink the O_EXCL-claimed file when the write fails."""
+
+    def test_write_failure_removes_leftover_file(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        issues_dir = tmp_path / ".SWE" / "issues"
+        issues_dir.mkdir(parents=True)
+        leftover = issues_dir / "boom.md"
+        leftover.write_text("partial garbage")
+
+        monkeypatch.setattr(issue_store_mod.os, "open", lambda *args, **kwargs: 42)
+        monkeypatch.setattr(
+            issue_store_mod.os,
+            "fdopen",
+            lambda fd, *args, **kwargs: _FailingWriteFile(fd),
+        )
+
+        with pytest.raises(OSError, match="disk full"):
+            create_issue(tmp_path, {"id": "boom", "status": "open"}, body="content")
+
+        assert not leftover.exists()
+
+    def test_write_failure_unlink_file_not_found_still_raises(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        monkeypatch.setattr(issue_store_mod.os, "open", lambda *args, **kwargs: 42)
+        monkeypatch.setattr(
+            issue_store_mod.os,
+            "fdopen",
+            lambda fd, *args, **kwargs: _FailingWriteFile(fd),
+        )
+
+        def raise_file_not_found(path):
+            raise FileNotFoundError(2, "No such file or directory")
+
+        monkeypatch.setattr(issue_store_mod.os, "unlink", raise_file_not_found)
+
+        with pytest.raises(OSError, match="disk full"):
+            create_issue(tmp_path, {"id": "boom", "status": "open"}, body="content")
+
+        assert not (tmp_path / ".SWE" / "issues" / "boom.md").exists()

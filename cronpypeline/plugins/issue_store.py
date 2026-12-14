@@ -492,8 +492,20 @@ def create_issue(target_dir: Path | str | None = None, issue_data: dict[str, Any
                 "existing issue."
             )
         return existing
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(content)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        # The filename is claimed exclusively via O_EXCL, so a leftover partial
+        # file would permanently poison it for every future create_issue() call
+        # (they would hit FileExistsError and read back an empty/truncated file).
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        raise
     return issue
 
 
