@@ -1,11 +1,14 @@
 """Tests for cronpypeline.plugins.issue_store — SWE issue store with YAML frontmatter."""
 
+import multiprocessing
 from pathlib import Path
 
 import pytest
 
 from cronpypeline.plugins.issue_store import (
     Issue,
+    _serialize_issue,
+    _write_issue_file as _store_write_issue_file,
     create_issue,
     finalize_issue_outcome,
     get_issue,
@@ -180,6 +183,38 @@ class TestParseFrontmatter:
         with pytest.warns(UserWarning, match="Content after closing quote"):
             fm, _ = parse_frontmatter("---\ntitle: 'Refactor: Module X' trailing\n---\n")
         assert fm["title"] == "Refactor: Module X"
+
+
+class TestSerializeIssue:
+    """Tests for _serialize_issue producing the full markdown document."""
+
+    def test_serialize_issue_returns_expected_document(self):
+        issue = Issue(id=1, status="open", attempts=0)
+        content = _serialize_issue(issue)
+        assert content == "---\nid: 1\nstatus: open\nattempts: 0\nlabels: []\n---\n"
+
+    def test_serialize_issue_includes_body(self):
+        issue = Issue(id="issue-1", status="open", body="Some issue description")
+        content = _serialize_issue(issue)
+        assert content == "---\nid: issue-1\nstatus: open\nattempts: 0\nlabels: []\n---\nSome issue description"
+
+    def test_write_issue_file_and_create_issue_produce_identical_content(self, tmp_path):
+        issue = Issue(id="issue-1", status="open", source="pipeline", attempts=0, body="Body text")
+
+        content = _serialize_issue(issue)
+        assert content.startswith("---\n")
+        assert content.endswith("---\nBody text")
+        assert "id: issue-1" in content
+        assert "source: pipeline" in content
+        assert "Body text" in content
+
+        write_path = tmp_path / "write" / ".SWE" / "issues" / "issue-1.md"
+        _store_write_issue_file(write_path, issue)
+
+        create_issue(tmp_path / "create", {"id": "issue-1", "status": "open", "source": "pipeline", "attempts": 0}, body="Body text")
+
+        created_path = tmp_path / "create" / ".SWE" / "issues" / "issue-1.md"
+        assert write_path.read_text(encoding="utf-8") == created_path.read_text(encoding="utf-8")
 
 
 class TestSerializeFrontmatter:
@@ -1163,3 +1198,263 @@ class TestNewlineInjectionRoundTrip:
         loaded = get_issue(tmp_path, 'clean')
         assert loaded.status == 'open'
         assert loaded.github_url == 'https://github.com/o/r/issues/1'
+
+
+def _concurrent_create_worker(args):
+    """Top-level worker for the concurrency test (must be picklable)."""
+    target_dir, issue_id, body = args
+    issue = create_issue(target_dir, {"id": issue_id, "status": "open"}, body=body)
+    return issue.body
+
+
+class TestCreateIssueAtomicClaim:
+    """Atomic O_EXCL claim: idempotent same-id, collision, and unreadable paths."""
+
+    def test_same_id_fileexists_overwrites(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        first = create_issue(tmp_path, {"id": "same-id", "status": "open"}, body="first body")
+        assert first.body == "first body"
+
+        real_open = issue_store_mod.os.open
+
+        def raise_file_exists(*args, **kwargs):
+            flags = args[1] if len(args) > 1 else kwargs.get("flags", 0)
+            if flags & issue_store_mod.os.O_WRONLY:
+                raise FileExistsError(17, "File exists")
+            return real_open(*args, **kwargs)
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        second = create_issue(tmp_path, {"id": "same-id", "status": "open"}, body="second body")
+        assert second.id == "same-id"
+        assert second.body == "second body"
+
+        path = tmp_path / ".SWE" / "issues" / "same-id.md"
+        content = path.read_text(encoding="utf-8")
+        assert "second body" in content
+        assert "first body" not in content
+
+    def test_same_id_overwrites_status_and_body(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        create_issue(tmp_path, {"id": "same-id", "status": "discarded"}, body="old body")
+
+        real_open = issue_store_mod.os.open
+
+        def raise_file_exists(*args, **kwargs):
+            flags = args[1] if len(args) > 1 else kwargs.get("flags", 0)
+            if flags & issue_store_mod.os.O_WRONLY:
+                raise FileExistsError(17, "File exists")
+            return real_open(*args, **kwargs)
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        result = create_issue(tmp_path, {"id": "same-id", "status": "open"}, body="new body")
+        assert result.id == "same-id"
+        assert result.status == "open"
+        assert result.body == "new body"
+
+        path = tmp_path / ".SWE" / "issues" / "same-id.md"
+        content = path.read_text(encoding="utf-8")
+        assert "status: open" in content
+        assert "status: discarded" not in content
+        assert "new body" in content
+        assert "old body" not in content
+
+    def test_same_id_partial_write_retries_until_id_available(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        create_issue(tmp_path, {"id": "race-id", "status": "open"}, body="winner body")
+
+        real_open = issue_store_mod.os.open
+
+        def raise_file_exists(*args, **kwargs):
+            flags = args[1] if len(args) > 1 else kwargs.get("flags", 0)
+            if flags & issue_store_mod.os.O_WRONLY:
+                raise FileExistsError(17, "File exists")
+            return real_open(*args, **kwargs)
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        real_read = issue_store_mod._read_issue_file
+        calls = {"n": 0}
+
+        def partial_then_real(path):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return Issue(id=None, status="open")
+            return real_read(path)
+
+        monkeypatch.setattr(issue_store_mod, "_read_issue_file", partial_then_real)
+
+        result = create_issue(tmp_path, {"id": "race-id", "status": "open"}, body="loser body")
+
+        assert calls["n"] == 2
+        assert result.id == "race-id"
+        assert result.body == "loser body"
+
+        path = tmp_path / ".SWE" / "issues" / "race-id.md"
+        content = path.read_text(encoding="utf-8")
+        assert "loser body" in content
+        assert "winner body" not in content
+
+    def test_different_id_fileexists_raises(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        create_issue(tmp_path, {"id": "foo/bar", "status": "open"}, body="first")
+
+        def raise_file_exists(*args, **kwargs):
+            raise FileExistsError(17, "File exists")
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        with pytest.raises(ValueError, match="refusing to overwrite"):
+            create_issue(tmp_path, {"id": "foo-bar", "status": "open"}, body="second")
+
+    def test_persistently_idless_file_raises_cannot_verify_ownership(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        def raise_file_exists(*args, **kwargs):
+            raise FileExistsError(17, "File exists")
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        reads = {"n": 0}
+
+        def always_idless(path):
+            reads["n"] += 1
+            return Issue(id=None, status="open")
+
+        monkeypatch.setattr(issue_store_mod, "_read_issue_file", always_idless)
+
+        sleeps = {"n": 0}
+
+        def record_sleep(seconds):
+            sleeps["n"] += 1
+
+        monkeypatch.setattr(issue_store_mod.time, "sleep", record_sleep)
+
+        with pytest.raises(ValueError, match="verify id ownership"):
+            create_issue(tmp_path, {"id": "poison", "status": "open"})
+
+        assert sleeps["n"] <= 10
+        assert reads["n"] <= 11
+
+    def test_unreadable_fileexists_raises(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        issues_dir = tmp_path / ".SWE" / "issues"
+        issues_dir.mkdir(parents=True)
+        (issues_dir / "issue-1.md").write_bytes(b'---\nid: 1\n---\n\xff\xfe invalid')
+
+        def raise_file_exists(*args, **kwargs):
+            raise FileExistsError(17, "File exists")
+
+        monkeypatch.setattr(issue_store_mod.os, "open", raise_file_exists)
+
+        with pytest.raises(ValueError, match="refusing to overwrite"):
+            create_issue(tmp_path, {"id": "issue-1", "status": "open"})
+
+
+class TestCreateIssueConcurrency:
+    """Two real OS processes racing to create the same issue id must not lose data."""
+
+    def test_concurrent_create_same_id_single_file(self, tmp_path):
+        bodies = ["body-from-process-a", "body-from-process-b"]
+        assert _concurrent_create_worker(
+            (str(tmp_path / "inproc"), "concurrent-issue", bodies[0])
+        ) == bodies[0]
+        with multiprocessing.Pool(processes=2) as pool:
+            results = pool.map(
+                _concurrent_create_worker,
+                [(str(tmp_path), "concurrent-issue", b) for b in bodies],
+            )
+
+        assert len(results) == 2
+        assert all(r in bodies for r in results)
+
+        issues_dir = tmp_path / ".SWE" / "issues"
+        md_files = list(issues_dir.glob("*.md"))
+        assert len(md_files) == 1
+        assert md_files[0].name == "concurrent-issue.md"
+
+        content = md_files[0].read_text(encoding="utf-8")
+        assert any(b in content for b in bodies)
+
+
+class _FailingWriteFile:
+    """Fake file object whose write() raises, for failure-injection tests."""
+
+    def __init__(self, fd):
+        self._fd = fd
+
+    def write(self, content):
+        raise OSError("disk full")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class TestCreateIssueWriteFailureCleanup:
+    """create_issue must unlink the O_EXCL-claimed file when the write fails."""
+
+    def test_write_failure_removes_leftover_file(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        issues_dir = tmp_path / ".SWE" / "issues"
+        issues_dir.mkdir(parents=True)
+        leftover = issues_dir / "boom.md"
+        leftover.write_text("partial garbage")
+
+        monkeypatch.setattr(issue_store_mod.os, "open", lambda *args, **kwargs: 42)
+        monkeypatch.setattr(
+            issue_store_mod.os,
+            "fdopen",
+            lambda fd, *args, **kwargs: _FailingWriteFile(fd),
+        )
+
+        with pytest.raises(OSError, match="disk full"):
+            create_issue(tmp_path, {"id": "boom", "status": "open"}, body="content")
+
+        assert not leftover.exists()
+
+    def test_write_failure_leaves_no_file_in_issues_dir(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        monkeypatch.setattr(
+            issue_store_mod.os,
+            "fdopen",
+            lambda fd, *args, **kwargs: _FailingWriteFile(fd),
+        )
+
+        issues_dir = tmp_path / ".SWE" / "issues"
+
+        with pytest.raises(OSError, match="disk full"):
+            create_issue(tmp_path, {"id": "boom", "status": "open"}, body="content")
+
+        assert not (issues_dir / "boom.md").exists()
+        assert list(issues_dir.glob("*")) == []
+
+    def test_write_failure_unlink_file_not_found_still_raises(self, tmp_path, monkeypatch):
+        import cronpypeline.plugins.issue_store as issue_store_mod
+
+        monkeypatch.setattr(issue_store_mod.os, "open", lambda *args, **kwargs: 42)
+        monkeypatch.setattr(
+            issue_store_mod.os,
+            "fdopen",
+            lambda fd, *args, **kwargs: _FailingWriteFile(fd),
+        )
+
+        def raise_file_not_found(path):
+            raise FileNotFoundError(2, "No such file or directory")
+
+        monkeypatch.setattr(issue_store_mod.os, "unlink", raise_file_not_found)
+
+        with pytest.raises(OSError, match="disk full"):
+            create_issue(tmp_path, {"id": "boom", "status": "open"}, body="content")
+
+        assert not (tmp_path / ".SWE" / "issues" / "boom.md").exists()

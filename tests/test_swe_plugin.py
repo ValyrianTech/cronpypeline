@@ -3189,6 +3189,32 @@ class TestRunCCoverageIssue:
         assert "80%" in content
         assert "100%" not in content
 
+    def test_requeues_discarded_issue_with_fresh_status(self, tmp_path):
+        target = _make_target_dir(tmp_path)
+        _write_report(target, "coverage", "r.md", "# Coverage — PASS\n\n- **Coverage:** 80.0%\n")
+        subprocess.run(["git", "init", "-b", "main", str(target)], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(target), "config", "user.email", "t@t.com"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(target), "config", "user.name", "T"], capture_output=True, check=True)
+        (target / "f.txt").write_text("x")
+        subprocess.run(["git", "-C", str(target), "add", "-A"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(target), "commit", "-m", "init"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(target), "branch", "swe-pipeline/integration"], capture_output=True, check=True)
+
+        sha = integration_head_sha(target, "main")
+        issue_id = f"coverage-{sha[:8]}"
+        issue_path = target / ".SWE" / "issues" / f"{issue_id}.md"
+        issue_path.write_text(f"---\nid: {issue_id}\nstatus: discarded\n---\n# Old coverage issue body\n")
+
+        ctx = _make_tick_context(target, default_branch="main")
+        result = run_c_coverage_issue(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
+        assert result.success is True
+
+        content = issue_path.read_text(encoding="utf-8")
+        assert "status: open" in content
+        assert "status: discarded" not in content
+        assert "Increase test coverage" in content
+        assert "Old coverage issue body" not in content
+
 
 # ─── detect_c_review_issue ──────────────────────────────────────────────────
 
@@ -3337,6 +3363,31 @@ class TestRunCReviewIssue:
         result = run_c_review_issue(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
         assert result.success is True
         assert result.data["review_generation"] == 2
+
+    def test_requeues_discarded_issue_with_fresh_status(self, tmp_path):
+        target = _make_target_dir(tmp_path)
+        subprocess.run(["git", "init", "-b", "main", str(target)], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(target), "config", "user.email", "t@t.com"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(target), "config", "user.name", "T"], capture_output=True, check=True)
+        (target / "f.txt").write_text("x")
+        subprocess.run(["git", "-C", str(target), "add", "-A"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(target), "commit", "-m", "init"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(target), "branch", "swe-pipeline/integration"], capture_output=True, check=True)
+
+        sha = integration_head_sha(target, "main")
+        issue_id = f"review-{sha[:8]}"
+        issue_path = target / ".SWE" / "issues" / f"{issue_id}.md"
+        issue_path.write_text(f"---\nid: {issue_id}\nstatus: discarded\n---\n# Old review issue body\n")
+
+        ctx = _make_tick_context(target, default_branch="main")
+        result = run_c_review_issue(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
+        assert result.success is True
+
+        content = issue_path.read_text(encoding="utf-8")
+        assert "status: open" in content
+        assert "status: discarded" not in content
+        assert "Code review of" in content
+        assert "Old review issue body" not in content
 
 
 # ─── detect_c_pr_status ─────────────────────────────────────────────────────

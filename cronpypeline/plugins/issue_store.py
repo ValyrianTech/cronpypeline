@@ -8,8 +8,10 @@ This module uses a simple built-in frontmatter parser (no external YAML dependen
 """
 
 import argparse
+import os
 import re
 import sys
+import time
 import warnings
 from dataclasses import dataclass
 from dataclasses import field as dc_field
@@ -363,6 +365,19 @@ def _read_issue_file(path: Path) -> Issue | None:
     return Issue.from_dict(fm)
 
 
+def _serialize_issue(issue: Issue) -> str:
+    """Serialize an issue to a full markdown document with frontmatter.
+
+    :param issue: Issue instance to serialize.
+    :returns: The full markdown document string (``---`` frontmatter
+        delimiters followed by the body).
+    """
+    fm = issue.to_dict()
+    body = fm.pop("body", "")
+    fm_text = serialize_frontmatter(fm)
+    return f"---\n{fm_text}---\n{body}"
+
+
 def _write_issue_file(path: Path, issue: Issue) -> None:
     """Write an issue to a file with frontmatter.
 
@@ -370,10 +385,7 @@ def _write_issue_file(path: Path, issue: Issue) -> None:
     :param issue: Issue instance to serialize.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    fm = issue.to_dict()
-    body = fm.pop("body", "")
-    fm_text = serialize_frontmatter(fm)
-    write_text_atomic(path, f"---\n{fm_text}---\n{body}")
+    write_text_atomic(path, _serialize_issue(issue))
 
 
 def load_issues(target_dir: Path | str | None = None) -> list[Issue]:
@@ -463,9 +475,25 @@ def create_issue(target_dir: Path | str | None = None, issue_data: dict[str, Any
     path = (issues_dir / filename).resolve()
     if not path.is_relative_to(issues_dir.resolve()):
         raise ValueError(f"Issue path escapes issues directory: {filename}")
-    if path.exists():
+    path.parent.mkdir(parents=True, exist_ok=True)
+    content = _serialize_issue(issue)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
         existing = _read_issue_file(path)
-        if existing is None:
+        # A concurrent process may have claimed the filename but not yet
+        # finished writing it; the file briefly reads as empty (id is None).
+        # Poll briefly (10 x 10 ms = ~0.1 s) so a poisoned filename doesn't
+        # stall every tick.
+        for _ in range(10):
+            if existing is None or existing.id is not None:
+                break
+            time.sleep(0.01)
+            existing = _read_issue_file(path)
+        # After the bounded wait, a file that is still unreadable (existing is
+        # None) or persistently id-less (existing.id is None) cannot be verified
+        # as belonging to this issue, so refuse to overwrite either way.
+        if existing is None or existing.id is None:
             raise ValueError(
                 f"Cannot read existing issue file {filename!r} to verify id ownership; refusing to overwrite."
             )
@@ -475,7 +503,26 @@ def create_issue(target_dir: Path | str | None = None, issue_data: dict[str, Any
                 f"already used by issue id {existing.id!r}; refusing to overwrite "
                 "existing issue."
             )
-    _write_issue_file(path, issue)
+        # Same id: the pre-existing file belongs to this issue. Overwrite it with
+        # the freshly serialized content (new status/body/metadata) so callers can
+        # re-queue work under the same id. The O_EXCL claim failed because the file
+        # already exists, so a plain atomic write is appropriate here.
+        write_text_atomic(path, content)
+        return issue
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        # The filename is claimed exclusively via O_EXCL, so a leftover partial
+        # file would permanently poison it for every future create_issue() call
+        # (they would hit FileExistsError and read back an empty/truncated file).
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        raise
     return issue
 
 
