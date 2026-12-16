@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -1646,20 +1647,44 @@ class TestRunB1IssueGathering:
         result = run_b1_issue_gathering(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
         assert result.success is False
 
-    def test_api_failure_yields_no_issues(self, tmp_path, monkeypatch):
+    def test_api_failure_returns_failure(self, tmp_path, monkeypatch):
         target = _make_target_dir(tmp_path)
         monkeypatch.setenv("SWE_GITHUB_TOKEN", "token")
         ctx = _make_tick_context(target, slug="owner/repo")
-        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages", return_value=[]):
+        with patch(
+            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise",
+            side_effect=HTTPError("url", 403, "Forbidden", {}, None),
+        ):
             result = run_b1_issue_gathering(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
-        assert result.success is True
-        assert result.data["issues_found"] == 0
+        assert result.success is False
+        assert "Failed to fetch GitHub issues" in result.stderr
+        assert not (target / ".SWE" / "github_session.json").exists()
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            URLError("connection refused"),
+            OSError("socket error"),
+        ],
+    )
+    def test_api_failure_returns_failure_for_other_errors(self, tmp_path, monkeypatch, exc):
+        target = _make_target_dir(tmp_path)
+        monkeypatch.setenv("SWE_GITHUB_TOKEN", "token")
+        ctx = _make_tick_context(target, slug="owner/repo")
+        with patch(
+            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise",
+            side_effect=exc,
+        ):
+            result = run_b1_issue_gathering(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
+        assert result.success is False
+        assert "Failed to fetch GitHub issues" in result.stderr
+        assert not (target / ".SWE" / "github_session.json").exists()
 
     def test_no_issues_writes_idle_session(self, tmp_path, monkeypatch):
         target = _make_target_dir(tmp_path)
         monkeypatch.setenv("SWE_GITHUB_TOKEN", "token")
         ctx = _make_tick_context(target, slug="owner/repo")
-        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages", return_value=[]):
+        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise", return_value=[]):
             result = run_b1_issue_gathering(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
         assert result.success is True
         assert result.data["issues_found"] == 0
@@ -1679,7 +1704,7 @@ class TestRunB1IssueGathering:
             "created_at": "2025-01-01T00:00:00Z",
             "labels": [{"name": "bug"}],
         }
-        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages", return_value=[gh_issue]):
+        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise", return_value=[gh_issue]):
             result = run_b1_issue_gathering(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
         assert result.success is True
         assert result.data["issue_id"] == "github-42"
@@ -1703,7 +1728,7 @@ class TestRunB1IssueGathering:
             "labels": [{"name": "bug"}],
         }
         with patch(
-            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages",
+            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise",
             return_value=[gh_issue],
         ):
             result = run_b1_issue_gathering(
@@ -1743,7 +1768,7 @@ class TestRunB1IssueGathering:
             "labels": [{"name": "bug"}],
         }
         with patch(
-            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages",
+            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise",
             return_value=[pull, gh_issue],
         ):
             result = run_b1_issue_gathering(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
@@ -1764,7 +1789,7 @@ class TestRunB1IssueGathering:
             "labels": [{"name": "bug"}],
         }
         with patch(
-            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages",
+            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise",
             return_value=[gh_issue],
         ) as mock_all_pages:
             run_b1_issue_gathering(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
@@ -1792,7 +1817,7 @@ class TestRunB1IssueGathering:
             "created_at": "2025-01-01T00:00:00Z",
             "labels": [],
         }
-        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages", return_value=[gh_issue]):
+        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise", return_value=[gh_issue]):
             result = run_b1_issue_gathering(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
         assert result.success is True
         assert result.data["already_ingested"] is True
@@ -1802,7 +1827,7 @@ class TestRunB1IssueGathering:
         monkeypatch.setenv("SWE_GITHUB_TOKEN", "token")
         ctx = _make_tick_context(target, slug="owner/repo")
         gh_issue = {"number": None, "title": "Bug", "created_at": "2025-01-01T00:00:00Z", "labels": []}
-        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages", return_value=[gh_issue]):
+        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise", return_value=[gh_issue]):
             result = run_b1_issue_gathering(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
         assert result.success is False
 
@@ -1819,7 +1844,7 @@ class TestRunB1IssueGathering:
             "labels": [{"name": "bug\ninjected: true"}],
         }
         with patch(
-            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages",
+            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise",
             return_value=[gh_issue],
         ):
             result = run_b1_issue_gathering(
@@ -1844,7 +1869,7 @@ class TestRunB1IssueGathering:
             "labels": [{"name": "bug"}],
         }
         with patch(
-            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages",
+            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise",
             return_value=[gh_issue],
         ):
             result = run_b1_issue_gathering(
@@ -1869,7 +1894,7 @@ class TestRunB1IssueGathering:
             "labels": [{"name": "bug"}],
         }
         with patch(
-            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages",
+            "cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise",
             return_value=[gh_issue],
         ), patch(
             "cronpypeline.plugins.swe_plugin.create_issue",
@@ -9638,7 +9663,7 @@ class TestRunB1IssueGatheringResetsTerminalMarker:
             "created_at": "2025-01-01T00:00:00Z",
             "labels": [{"name": "enhancement"}],
         }
-        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages", return_value=[gh_issue]):
+        with patch("cronpypeline.plugins.swe_plugin._gh_api_get_all_pages_raise", return_value=[gh_issue]):
             result = run_b1_issue_gathering(ActionSpec(type=ActionType.CUSTOM, params={}), ctx)
         assert result.success is True
         assert not terminal.exists()

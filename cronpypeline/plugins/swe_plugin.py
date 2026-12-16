@@ -1389,6 +1389,9 @@ def run_b1_issue_gathering(action: ActionSpec, context: TickContext) -> ActionRe
     - If issues found: picks oldest, writes issue file, creates active session
     - If issue already ingested: creates session pointing to existing issue
 
+    If the GitHub API fetch fails, returns ``ActionResult(success=False)`` and
+    does not write an idle session marker.
+
     :param action: Action spec (no special params needed).
     :param context: Tick context with target directory and config.
     :returns: ActionResult indicating success/failure.
@@ -1410,10 +1413,14 @@ def run_b1_issue_gathering(action: ActionSpec, context: TickContext) -> ActionRe
     issue_label = (target_config.get("issue_label") or "swe-pipeline").strip()
     repo_name = _strip_newlines(context.target)
 
-    issues = _gh_api_get_all_pages(
-        owner, gh_repo_name, "issues", token,
-        params={"state": "open", "labels": issue_label},
-    )
+    try:
+        issues = _gh_api_get_all_pages_raise(
+            owner, gh_repo_name, "issues", token,
+            params={"state": "open", "labels": issue_label},
+        )
+    except (HTTPError, URLError, OSError) as e:
+        _gh_log_failure("GET", "issues", e)
+        return ActionResult(success=False, stderr=f"Failed to fetch GitHub issues: {e}")
     issues = [i for i in issues if "pull_request" not in i]
 
     session_path = target_dir / GITHUB_SESSION_FILE
