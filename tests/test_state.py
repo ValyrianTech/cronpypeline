@@ -3,6 +3,7 @@
 import json
 import os
 import time
+from pathlib import Path
 
 from cronpypeline.config import (
     ActionSpec,
@@ -736,6 +737,65 @@ class TestStageStateProcessingQueueFile:
         state.derive(tmp_path)
         assert state.is_processing is True
         assert state.is_stale is False
+
+
+class TestStageStateQueueDirIterdirError:
+    """Queue-dir inspection must not abort the tick when iterdir() raises.
+
+    ``queue_dir.exists()`` can be True while ``iterdir()`` still raises OSError
+    (an unreadable queue directory, or a race removing it between ``exists()``
+    and ``iterdir()``). That exception must not propagate out of ``derive()``
+    and abort the whole tick; the directory is treated as having no reminder so
+    the stage is marked stale and the stale handler can recover it.
+    """
+
+    def _stage(self) -> Stage:
+        return Stage(
+            id="A0",
+            name="Agent",
+            trigger=TriggerCondition(type=TriggerType.FILE_MISSING, path="done.md"),
+            action=ActionSpec(type=ActionType.COMMAND, params={"command": "echo hi"}),
+            markers={
+                "completion": MarkerSpec(name="done.md", type=MarkerType.FILE),
+                "processing": MarkerSpec(name=".processing", type=MarkerType.JSON, content={}),
+            },
+        )
+
+    def test_processing_queue_dir_iterdir_permission_error(self, tmp_path, monkeypatch):
+        """iterdir() raising PermissionError must be swallowed (fail-safe stale)."""
+        queue_dir = tmp_path / "queue"
+        queue_dir.mkdir()
+        (tmp_path / ".processing").write_text(
+            json.dumps({"queue_file": str(queue_dir / "entry.json")})
+        )
+
+        def raiser(self):
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(Path, "iterdir", raiser)
+
+        state = StageState(stage=self._stage())
+        state.derive(tmp_path)
+        assert state.is_processing is True
+        assert state.is_stale is True
+
+    def test_processing_queue_dir_iterdir_file_not_found(self, tmp_path, monkeypatch):
+        """iterdir() raising FileNotFoundError (removal race) must be swallowed."""
+        queue_dir = tmp_path / "queue"
+        queue_dir.mkdir()
+        (tmp_path / ".processing").write_text(
+            json.dumps({"queue_file": str(queue_dir / "entry.json")})
+        )
+
+        def raiser(self):
+            raise FileNotFoundError("removed between exists() and iterdir()")
+
+        monkeypatch.setattr(Path, "iterdir", raiser)
+
+        state = StageState(stage=self._stage())
+        state.derive(tmp_path)
+        assert state.is_processing is True
+        assert state.is_stale is True
 
 
 class TestStageStateStaleProcessingActionable:
