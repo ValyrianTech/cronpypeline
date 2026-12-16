@@ -122,10 +122,16 @@ class StageState:
                 # was cut off and is being restarted by the reminder system.
                 if isinstance(data, dict) and "queue_file" in data and not _P(data["queue_file"]).exists():
                     queue_dir = _P(data["queue_file"]).parent
-                    has_reminder = (
-                        queue_dir.exists()
-                        and any("_reminder_" in f.name for f in queue_dir.iterdir())
-                    )
+                    try:
+                        has_reminder = queue_dir.exists() and any(
+                            "_reminder_" in f.name for f in queue_dir.iterdir()
+                        )
+                    except OSError:
+                        # An unreadable queue directory (or a race removing it between
+                        # exists() and iterdir()) must not abort the whole tick. Treat
+                        # the directory as having no reminder so the stage is marked
+                        # stale and the stale handler can recover it.
+                        has_reminder = False
                     self.is_stale = self.is_stale or not has_reminder
                 # Completion-signal staleness: a recurring stage has no permanent
                 # completion marker, so a leftover processing marker would look
