@@ -10,6 +10,7 @@ import re
 import shlex
 import subprocess  # nosec B404 - subprocess is used by design to run diagnostic commands
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from cronpypeline.actions import (
@@ -26,6 +27,44 @@ from cronpypeline.reporting import (
 )
 
 _SHELL_METACHARS = set(";|&><$`(){}~\n")
+
+
+def ruff_target_version_args(target_dir: Path, cmd_args: list[str]) -> list[str]:
+    """Return ``--target-version`` args matching the repo venv's interpreter.
+
+    Ruff infers its target version from ``requires-python`` or a ruff config and
+    otherwise falls back to its own default (3.11 as of ruff 0.17). A target
+    repo that declares neither gets py311-only rewrites applied to code that
+    runs on the 3.10 interpreter the pipeline provisioned: ``ruff --fix``
+    rewrites ``timezone.utc`` to ``datetime.UTC``, which does not exist before
+    3.11, and the repo stops importing. Pinning the flag to the venv's actual
+    version keeps ruff inside the language the repo can run.
+
+    :param target_dir: The target repository root.
+    :param cmd_args: The ruff command about to run.
+    :returns: ``["--target-version", "py310"]``, or an empty list when the
+        command is not a ruff check, already pins a version, or the venv's
+        interpreter cannot be probed.
+    """
+    if not cmd_args or Path(cmd_args[0]).name != "ruff" or "check" not in cmd_args[1:2]:
+        return []
+    if "--target-version" in cmd_args:
+        return []
+    python = Path(target_dir) / ".venv" / "bin" / "python"
+    if not python.exists():
+        return []
+    probe = "import sys; print(f'py{sys.version_info[0]}{sys.version_info[1]}')"
+    try:
+        proc = subprocess.run(  # nosec B603 - arg list, no shell
+            [str(python), "-c", probe],
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    version = proc.stdout.strip()
+    if proc.returncode != 0 or not re.fullmatch(r"py3\d{1,2}", version):
+        return []
+    return ["--target-version", version]
 
 
 def _validate_cmd_value(key: str, value: str) -> None:
@@ -335,6 +374,11 @@ def run_diagnostic(action: ActionSpec, context: TickContext) -> ActionResult:
         cmd_args = shlex.split(command)
     except ValueError as e:
         return ActionResult(success=False, stderr=f"Invalid command: {e}")
+
+    target_version_args = ruff_target_version_args(context.target_dir, cmd_args)
+    if target_version_args:
+        cmd_args += target_version_args
+        command = " ".join(cmd_args)
 
     try:
         proc = run_with_timeout(

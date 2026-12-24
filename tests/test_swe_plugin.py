@@ -870,6 +870,27 @@ class TestRunLintAutofix:
         assert result.success is False
         assert "Empty command string" in result.stderr
 
+    def test_pins_ruff_target_version_to_the_venv(self, tmp_path):
+        """ruff defaults to py311 and would apply py311-only fixes to a 3.10 repo."""
+        target = _make_target_dir(tmp_path)
+        _write_report(target, "lint", "r.md", "# Lint — FAIL\n\n- **fixable**: 0\n")
+        subprocess.run(["git", "init", str(target)], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(target), "config", "user.email", "t@t.com"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(target), "config", "user.name", "T"], capture_output=True, check=True)
+        venv_python = target / ".venv" / "bin" / "python"
+        venv_python.parent.mkdir(parents=True)
+        venv_python.write_text("#!/bin/sh\necho py310\n")
+        venv_python.chmod(0o755)
+        ruff = target / ".venv" / "bin" / "ruff"
+        ruff.write_text("#!/bin/sh\necho \"$@\"\n")
+        ruff.chmod(0o755)
+        ctx = _make_tick_context(target)
+        action = ActionSpec(type=ActionType.CUSTOM, params={"command": ".venv/bin/ruff check --fix ."})
+        result = run_lint_autofix(action, ctx)
+        assert result.success is True
+        latest = (target / ".SWE" / "reports" / "lint-autofix" / "latest.md").read_text()
+        assert "--target-version py310" in latest
+
     def test_file_not_found_returns_failure(self, tmp_path):
         target = _make_target_dir(tmp_path)
         _write_report(target, "lint", "r.md", "# Lint — FAIL\n\n- **fixable**: 0\n")

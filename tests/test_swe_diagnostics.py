@@ -16,8 +16,51 @@ from cronpypeline.plugins.swe_diagnostics import (
     parse_radon_output,
     parse_ruff_output,
     parse_vulture_output,
+    ruff_target_version_args,
     run_diagnostic,
 )
+
+
+def _fake_venv_python(target: Path, version: str = "py310") -> Path:
+    """Create a fake ``.venv/bin/python`` that reports a fixed version."""
+    python = target / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.write_text(f"#!/bin/sh\necho {version}\n")
+    python.chmod(0o755)
+    return python
+
+
+# ─── ruff target version ────────────────────────────────────────────────────
+
+
+class TestRuffTargetVersionArgs:
+    def test_pins_the_venv_interpreter(self, tmp_path):
+        _fake_venv_python(tmp_path, "py310")
+        assert ruff_target_version_args(tmp_path, [".venv/bin/ruff", "check", "."]) == [
+            "--target-version", "py310",
+        ]
+
+    def test_respects_an_explicit_version(self, tmp_path):
+        _fake_venv_python(tmp_path)
+        cmd = [".venv/bin/ruff", "check", "--target-version", "py312", "."]
+        assert ruff_target_version_args(tmp_path, cmd) == []
+
+    def test_ignores_non_ruff_commands(self, tmp_path):
+        _fake_venv_python(tmp_path)
+        assert ruff_target_version_args(tmp_path, [".venv/bin/pytest", "-q"]) == []
+        assert ruff_target_version_args(tmp_path, ["echo", "ruff", "check"]) == []
+
+    def test_ignores_ruff_format(self, tmp_path):
+        _fake_venv_python(tmp_path)
+        assert ruff_target_version_args(tmp_path, [".venv/bin/ruff", "format", "."]) == []
+
+    def test_no_venv_returns_empty(self, tmp_path):
+        assert ruff_target_version_args(tmp_path, [".venv/bin/ruff", "check", "."]) == []
+
+    def test_unparseable_version_returns_empty(self, tmp_path):
+        _fake_venv_python(tmp_path, "not-a-version")
+        assert ruff_target_version_args(tmp_path, [".venv/bin/ruff", "check", "."]) == []
+
 
 # ─── Parser tests ───────────────────────────────────────────────────────────
 

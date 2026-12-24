@@ -35,6 +35,7 @@ from cronpypeline.plugins.issue_store import (
     parse_frontmatter,
     set_issue_status,
 )
+from cronpypeline.plugins.swe_diagnostics import ruff_target_version_args
 from cronpypeline.reporting import update_latest_symlink, write_report
 
 PHASE_A_BRANCH = "swe-pipeline/phase-a-hygiene"
@@ -891,6 +892,10 @@ def run_lint_autofix(action: ActionSpec, context: TickContext) -> ActionResult:
         return ActionResult(success=False, stderr=f"Invalid command: {e}")
     if not cmd_args:
         return ActionResult(success=False, stderr="Empty command string")
+    target_version_args = ruff_target_version_args(target_dir, cmd_args)
+    if target_version_args:
+        cmd_args += target_version_args
+        command = " ".join(cmd_args)
     try:
         proc = subprocess.run(  # nosec B603 - arg list, no shell
             cmd_args, cwd=str(target_dir),
