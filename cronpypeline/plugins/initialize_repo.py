@@ -42,8 +42,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from cronpypeline.plugins import spellbook_app
 from cronpypeline.plugins.git_auth import auth_config_args, auth_env
 from cronpypeline.plugins.issue_fix import _task_dir_belongs_to_repo
+from cronpypeline.plugins.spellbook_app import SpellbookSpec
 
 DEFAULT_DATA_DIR = '/spellbook_data'
 
@@ -420,12 +422,19 @@ def initialize_repo(
     install_pip_audit: bool = True,
     install_pytest_cov: bool = True,
     install_radon: bool = True,
+    spellbook_defaults: dict | None = None,
 ) -> dict:
     """Clone and initialize a repo into the SWE shared workspace.
 
     Clones ``git_url`` into ``repos_dir/<repo_name>``, creates a ``.venv``,
     installs the repo's dependencies plus the Phase A tooling, and writes the
     ``.SWE/init_complete.marker`` that gates the venv-dependent pipeline stages.
+
+    When the registry entry enables ``spellbook.app``, the repo is additionally
+    provisioned as a Spellbook app: the shared framework base is installed once,
+    a per-target root is built, the repo is staged under ``apps/<AppName>``, the
+    venv is wired to the framework, and the app's install script is run against
+    a per-target server (see :mod:`cronpypeline.plugins.spellbook_app`).
 
     :param git_url: Git URL of the repo to clone (HTTPS or SSH).
     :param force: Remove any existing repo directory before cloning.
@@ -447,6 +456,8 @@ def initialize_repo(
     :param install_pip_audit: Install pip-audit into the venv.
     :param install_pytest_cov: Install pytest-cov into the venv.
     :param install_radon: Install radon into the venv.
+    :param spellbook_defaults: Pipeline-level Spellbook defaults merged under the
+        registry entry's ``spellbook`` block.
     :returns: Summary dict describing what was done.
     :raises FileExistsError: If the repo directory exists and ``force`` is False.
     :raises subprocess.CalledProcessError: If a git or pip step fails.
@@ -458,6 +469,7 @@ def initialize_repo(
         raise ValueError(f"repo_dir escapes repos_dir: {repo_dir}")
     registry_entry = lookup_registry_entry(registry_file, repo_name)
     interpreter = resolve_python(python, registry_entry)
+    spellbook_spec = SpellbookSpec.from_config(registry_entry, spellbook_defaults)
 
     print(f"SWE workspace: {repos_dir}")
     print(f"Repo URL:      {git_url}")
@@ -469,6 +481,10 @@ def initialize_repo(
 
     if repo_dir.exists():
         if force:
+            if spellbook_spec is not None:
+                spellbook_app.stop_server(
+                    spellbook_app.target_root(spellbook_app.spellbook_dir(repos_dir), repo_name)
+                )
             print(f"Removing existing repo directory: {repo_dir}")
             shutil.rmtree(repo_dir)
             cleanup_tasks(tasks_dir, repo_name)
@@ -504,6 +520,16 @@ def initialize_repo(
             install_radon=install_radon,
         )
 
+    spellbook_summary = None
+    if spellbook_spec is not None and not no_install:
+        spellbook_summary = spellbook_app.install_app(
+            repo_dir=repo_dir,
+            target=repo_name,
+            spec=spellbook_spec,
+            repos_dir=repos_dir,
+            venv_dir=venv_dir,
+        )
+
     print()
     print("Done.")
     print(f"  Repo:           {repo_dir}")
@@ -511,6 +537,9 @@ def initialize_repo(
     if registry_entry:
         print(f"  Registry entry: {registry_entry.get('name') or registry_entry.get('slug')}")
     print(f"  Install summary: {install_summary}")
+    if spellbook_summary:
+        print(f"  Spellbook root: {spellbook_summary['root']}")
+        print(f"  Spellbook url:  {spellbook_summary['url']}")
 
     # Signal to the pipeline that initialization (clone + dependency install)
     # is complete.  Venv-dependent stages gate on this marker so they don't run
@@ -527,6 +556,7 @@ def initialize_repo(
         'venv_dir': str(venv_dir),
         'registry_entry': registry_entry,
         'install_summary': install_summary,
+        'spellbook': spellbook_summary,
         'init_marker': str(init_marker),
     }
 

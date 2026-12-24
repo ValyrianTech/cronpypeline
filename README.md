@@ -521,6 +521,48 @@ Target names are validated to prevent path traversal. Target names containing `.
 
 A registry file that is missing the configured `key` raises a descriptive `ValueError` from `load_targets`/`load_targets_with_config` (listing the keys that *are* present) instead of an uncaught `KeyError`. The pipeline's tick paths (`tick()`, `tick_all()`) catch any exception raised while loading the target registry and surface it as an `ACTION_FAILED` `TickResult` with the traceback in `stderr`, so a misconfigured registry fails the tick gracefully instead of crashing the process. The CLI's target-config enrichment helper treats the same `ValueError` as a recoverable registry error, printing a warning and continuing.
 
+### Spellbook app targets
+
+A target whose registry entry sets `spellbook.app: true` is a [Valyrian Spellbook](https://github.com/ValyrianTech/ValyrianSpellbook) app: a directory that only works inside a Spellbook tree at `apps/<AppName>/`, importing `helpers.*` from that tree and registering its HTTP endpoints from a `setup_*.py` script against a running server. For such targets the init action additionally:
+
+1. installs the pinned framework once into `<workspace_dir>/../spellbook/base` (clone + `pip install -r requirements.txt`, guarded by a lock file so parallel targets wait instead of racing);
+2. builds a per-target root at `<workspace_dir>/../spellbook/<target>` as a symlink farm over the base, with real `apps/`, `configuration/`, `json/`, `logs/` and `data_dir/` directories so the temp server never touches the live tree;
+3. stages the repo at `<root>/apps/<AppName>` as a symlink, so agent edits are immediately visible;
+4. wires the repo venv to the base install with a `spellbook.pth` file, so `.venv/bin/pytest` can `import helpers` and `import apps.<AppName>` without any environment variables;
+5. starts a detached server on its own port, runs the install script, and verifies the registered triggers.
+
+The server has no `--port` flag — it reads `configuration/spellbook.conf` — which is why each target needs its own root and conf file. It is kept running so later stages can exercise the app's HTTP endpoints; the `run_spellbook_ensure_server` and `run_spellbook_stop_server` custom actions manage it. Pipeline-level defaults live in the init action's `spellbook` params, so a registry entry only overrides what differs.
+
+```json
+{
+  "name": "TrustMeBro",
+  "slug": "ValyrianTech/TrustMeBro",
+  "python": "/usr/bin/python3.10",
+  "test_cmd": ".venv/bin/pytest -q",
+  "spellbook": {
+    "app": true,
+    "install_script": "setup_trustmebro.py",
+    "expected_triggers": ["TrustMeBroApp", "TrustMeBroStatus"]
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `app` | `false` | Enable Spellbook app provisioning for this target. |
+| `install_script` | none | Setup script path relative to the repo root. |
+| `app_name` | target name | Directory name the repo is staged under inside `apps/`. |
+| `repo` / `ref` | ValyrianSpellbook `main` | Framework clone URL and pinned branch/tag. |
+| `python` | `sys.executable` | Interpreter used to create the base venv. |
+| `port` / `websocket_port` | auto | Fixed ports; auto-allocated from `base_port` + `port_span` when unset. |
+| `start_timeout` / `install_timeout` | 180 / 300 | Seconds allowed for server startup and the install script. |
+| `expected_triggers` | `[]` | Trigger ids that must exist after the install. |
+| `keep_running` | `true` | Keep the server running after the install. |
+| `reuse_system_site_packages` | `false` | Seed the base venv from the system site-packages. |
+| `base_port` / `port_span` | 42100 / 100 | Auto-allocation range. |
+
+The generated conf disables transcribe, wallet, IPFS, SMTP and SSL so the server starts fast and never loads a Whisper model, decrypts a wallet, or binds a TLS port. The install summary (root, port, url, registered triggers) is written to `.SWE/spellbook_install.json`.
+
 ## Failure handling
 
 Unhandled exceptions during a tick are caught and reported as an `ACTION_FAILED` `TickResult` with the correct target name, `stage_id=None`, and the traceback captured in `stderr`.

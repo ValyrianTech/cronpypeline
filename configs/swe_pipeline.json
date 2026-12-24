@@ -10,7 +10,17 @@
     "action": {
       "type": "custom",
       "params": {
-        "callable": "cronpypeline.plugins.swe_plugin.run_repo_init"
+        "callable": "cronpypeline.plugins.swe_plugin.run_repo_init",
+        "spellbook": {
+          "repo": "https://github.com/ValyrianTech/ValyrianSpellbook.git",
+          "ref": "master",
+          "python": "/usr/bin/python3.10",
+          "base_port": 42100,
+          "port_span": 100,
+          "start_timeout": 180,
+          "install_timeout": 300,
+          "keep_running": true
+        }
       }
     },
     "marker": ".SWE/init_complete.marker"

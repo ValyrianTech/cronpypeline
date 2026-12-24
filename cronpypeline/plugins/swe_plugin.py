@@ -26,6 +26,7 @@ from cronpypeline.actions import (
     TickContext,
 )
 from cronpypeline.io_utils import write_json_atomic, write_text_atomic
+from cronpypeline.plugins import spellbook_app as sb
 from cronpypeline.plugins.git_auth import auth_config_args, auth_env
 from cronpypeline.plugins.issue_store import (
     create_issue,
@@ -136,7 +137,8 @@ def run_repo_init(action: ActionSpec, context: TickContext) -> ActionResult:
     all markers are removed before re-cloning.
 
     :param action: Action spec (params may override ``git_url``, ``repos_dir``,
-        ``tasks_dir``, ``registry_file``, and ``python``).
+        ``tasks_dir``, ``registry_file``, ``python``, and carry pipeline-level
+        ``spellbook`` defaults).
     :param context: Tick context with the target and per-target config.
     :returns: ActionResult with the init summary in ``data``.
     """
@@ -164,6 +166,7 @@ def run_repo_init(action: ActionSpec, context: TickContext) -> ActionResult:
         registry_file = _registry_file_from_context(context)
 
     python = params.get("python") or target_config.get("python")
+    spellbook_defaults = params.get("spellbook") or {}
 
     if context.dry_run:
         return ActionResult(
@@ -180,6 +183,7 @@ def run_repo_init(action: ActionSpec, context: TickContext) -> ActionResult:
             repos_dir=repos_dir,
             tasks_dir=tasks_dir,
             registry_file=registry_file,
+            spellbook_defaults=spellbook_defaults,
         )
     except FileExistsError as exc:
         return ActionResult(success=False, stderr=str(exc))
@@ -193,6 +197,77 @@ def run_repo_init(action: ActionSpec, context: TickContext) -> ActionResult:
         return ActionResult(success=False, stderr=f"{type(exc).__name__}: {exc}")
 
     return ActionResult(success=True, data=summary)
+
+
+def _spellbook_spec(action: ActionSpec, context: TickContext) -> tuple[sb.SpellbookSpec, Path]:
+    """Resolve the Spellbook spec and per-target root for a target.
+
+    :param action: Action spec carrying optional pipeline-level ``spellbook`` defaults.
+    :param context: Tick context with the target and per-target config.
+    :returns: Tuple of (spec, per-target root directory).
+    :raises ValueError: If the target is not a Spellbook app.
+    """
+    defaults = dict(action.params.get("spellbook") or {})
+    spec = sb.SpellbookSpec.from_config(context.target_config or {}, defaults)
+    if spec is None:
+        raise ValueError(
+            "target is not a spellbook app (set spellbook.app in the registry entry)"
+        )
+    root = sb.target_root(sb.spellbook_dir(context.workspace_dir), context.target)
+    return spec, root
+
+
+def run_spellbook_ensure_server(action: ActionSpec, context: TickContext) -> ActionResult:
+    """Custom action: ensure the target's Spellbook server is running.
+
+    Idempotent: reuses a live server, replaces a stale one, and otherwise
+    installs the shared framework base (once), allocates a port, writes the
+    per-target conf and starts a detached server. Later stages call this before
+    exercising the app's HTTP endpoints.
+
+    :param action: Action spec carrying optional pipeline-level ``spellbook`` defaults.
+    :param context: Tick context with the target and per-target config.
+    :returns: ActionResult with ``url``, ``port``, ``root`` and ``server`` in ``data``.
+    """
+    if context.dry_run:
+        return ActionResult(success=True, dry_run=True, command="spellbook_ensure_server")
+
+    try:
+        spec, root = _spellbook_spec(action, context)
+        python_exe = sb.base_python(sb.base_dir(sb.spellbook_dir(context.workspace_dir)), spec)
+        server = sb.ensure_server(root, spec, python_exe)
+    except Exception as exc:  # noqa: BLE001
+        return ActionResult(success=False, stderr=f"{type(exc).__name__}: {exc}")
+
+    port = int(server.get("port", 0))
+    return ActionResult(
+        success=True,
+        data={
+            "url": sb.server_url(port),
+            "port": port,
+            "root": str(root),
+            "server": server,
+        },
+    )
+
+
+def run_spellbook_stop_server(action: ActionSpec, context: TickContext) -> ActionResult:
+    """Custom action: stop the target's Spellbook server.
+
+    :param action: Action spec carrying optional pipeline-level ``spellbook`` defaults.
+    :param context: Tick context with the target and per-target config.
+    :returns: ActionResult with ``stopped`` and ``root`` in ``data``.
+    """
+    if context.dry_run:
+        return ActionResult(success=True, dry_run=True, command="spellbook_stop_server")
+
+    try:
+        _spec, root = _spellbook_spec(action, context)
+        stopped = sb.stop_server(root)
+    except Exception as exc:  # noqa: BLE001
+        return ActionResult(success=False, stderr=f"{type(exc).__name__}: {exc}")
+
+    return ActionResult(success=True, data={"stopped": stopped, "root": str(root)})
 
 
 def _resolve_latest_report(target_dir: Path, subdir: str) -> Path | None:
