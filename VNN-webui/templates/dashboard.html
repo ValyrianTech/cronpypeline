@@ -1,0 +1,349 @@
+{% extends "base.html" %}
+
+{% block title %}VNN Pipeline Dashboard{% endblock %}
+
+{% block content %}
+<div class="space-y-8">
+    <!-- Header with date and stats -->
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div class="flex items-center gap-4">
+            <div>
+                <h1 class="text-3xl font-bold text-white">Pipeline Overview</h1>
+                <p class="text-gray-400 mt-1">{{ overview.current_time }}</p>
+            </div>
+            <!-- Pipeline Toggle -->
+            <button id="pipeline-toggle" 
+                    onclick="togglePipeline()"
+                    class="flex items-center gap-2 px-4 py-2 rounded-lg border transition-all duration-200
+                           {% if pipeline_enabled %}
+                           bg-green-900/40 border-green-600 hover:bg-green-900/60
+                           {% else %}
+                           bg-red-900/40 border-red-600 hover:bg-red-900/60
+                           {% endif %}">
+                <span id="toggle-icon" class="text-xl">{% if pipeline_enabled %}▶️{% else %}⏸️{% endif %}</span>
+                <span id="toggle-text" class="{% if pipeline_enabled %}text-green-300{% else %}text-red-300{% endif %} font-medium">
+                    {% if pipeline_enabled %}Running{% else %}Paused{% endif %}
+                </span>
+            </button>
+        </div>
+        
+        <!-- Quick Stats -->
+        <div class="flex flex-wrap gap-3">
+            <div class="bg-vnn-dark rounded-lg px-4 py-2 border border-gray-700">
+                <span class="text-gray-400 text-sm">Total</span>
+                <span class="text-white font-semibold ml-2">{{ stats.total_stories }}</span>
+            </div>
+            <div class="bg-green-900/30 rounded-lg px-4 py-2 border border-green-700">
+                <span class="text-green-400 text-sm">Published</span>
+                <span class="text-green-300 font-semibold ml-2">{{ stats.published }}</span>
+            </div>
+            <div class="bg-red-900/30 rounded-lg px-4 py-2 border border-red-700">
+                <span class="text-red-400 text-sm">Rejected</span>
+                <span class="text-red-300 font-semibold ml-2">{{ stats.rejected }}</span>
+                {% if stats.total_rejection_count > 0 %}
+                <span class="text-red-400 text-xs ml-1" title="Total rejection attempts">({{ stats.total_rejection_count }}×)</span>
+                {% endif %}
+            </div>
+            <div class="bg-blue-900/30 rounded-lg px-4 py-2 border border-blue-700">
+                <span class="text-blue-400 text-sm">Processing</span>
+                <span class="text-blue-300 font-semibold ml-2">{{ stats.processing }}</span>
+            </div>
+            <div class="bg-yellow-900/30 rounded-lg px-4 py-2 border border-yellow-700">
+                <span class="text-yellow-400 text-sm">In progress</span>
+                <span class="text-yellow-300 font-semibold ml-2">{{ stats.pending }}</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Active Agent Banner -->
+    {% if active_agent %}
+    <div class="bg-blue-900/40 border border-blue-600 rounded-lg p-4 flex items-center justify-between">
+        <div class="flex items-center space-x-3">
+            <span class="text-2xl status-pulse">🔄</span>
+            <div>
+                <p class="text-blue-200 font-medium">{{ active_agent.agent }} is processing</p>
+                <p class="text-blue-300 text-sm">{{ active_agent.country_name }} — {{ active_agent.story_title }}</p>
+            </div>
+        </div>
+        <span class="text-blue-400 text-sm">Started: {{ active_agent.started_at }}</span>
+    </div>
+    {% else %}
+    <div class="bg-gray-800/50 border border-gray-700 rounded-lg p-4 flex items-center space-x-3">
+        <span class="text-2xl">💤</span>
+        <p class="text-gray-400">Pipeline is idle — no agents currently processing</p>
+    </div>
+    {% endif %}
+
+    <!-- Country Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {% for country_key, country in countries.items() %}
+        {% if country_key != 'international' %}
+        <a href="/country/{{ country_key }}" class="block bg-vnn-dark rounded-lg border border-gray-700 hover:border-gray-500 transition overflow-hidden">
+            <div class="p-4">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-lg font-semibold text-white">{{ country.name }}</h3>
+                    {% if country.processing > 0 %}
+                    <span class="text-blue-400 status-pulse">🔄</span>
+                    {% elif country.published == country.ranked and country.ranked > 0 %}
+                    <span class="text-green-400">✅</span>
+                    {% elif country.ranked > 0 %}
+                    <span class="text-yellow-400">⏳</span>
+                    {% else %}
+                    <span class="text-gray-500">—</span>
+                    {% endif %}
+                </div>
+                
+                <!-- Progress Pipeline -->
+                <div class="space-y-2 text-sm">
+                    <div class="flex items-center justify-between">
+                        <span class="text-gray-400">Gathered</span>
+                        <span class="text-gray-200">{{ country.gathered }}</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-gray-400">Compiled</span>
+                        <span class="text-gray-200">{{ country.compiled }}</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-gray-400">Ranked</span>
+                        <span class="text-gray-200">{{ country.ranked }}</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-gray-400">Researched</span>
+                        <span class="text-gray-200">{{ country.researched }}/{{ country.ranked }}</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-gray-400">Written</span>
+                        <span class="text-gray-200">{{ country.written }}/{{ country.ranked }}</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-gray-400">Published</span>
+                        <span class="text-green-400 font-medium">{{ country.published }}/{{ country.ranked }}</span>
+                    </div>
+                    {% if country.discarded > 0 %}
+                    <div class="flex items-center justify-between">
+                        <span class="text-gray-400">Discarded</span>
+                        <span class="text-gray-400 font-medium">{{ country.discarded }}</span>
+                    </div>
+                    {% endif %}
+                    {% if country.rejected > 0 %}
+                    <div class="flex items-center justify-between">
+                        <span class="text-red-400">Rejected</span>
+                        <span class="text-red-400 font-medium">{{ country.rejected }}</span>
+                    </div>
+                    {% endif %}
+                </div>
+                
+                <!-- Progress Bar -->
+                {% if country.ranked > 0 %}
+                <div class="mt-3 h-2 bg-gray-700 rounded-full overflow-hidden">
+                    <div class="h-full bg-gradient-to-r from-green-500 to-green-400 transition-all duration-500"
+                         style="width: {{ (country.published / country.ranked * 100)|int }}%"></div>
+                </div>
+                {% endif %}
+            </div>
+        </a>
+        {% endif %}
+        {% endfor %}
+    </div>
+
+    <!-- International Stories Card -->
+    {% if countries.international %}
+    {% set intl = countries.international %}
+    <a href="/country/international" class="block bg-vnn-dark rounded-lg border border-purple-700 hover:border-purple-500 transition overflow-hidden">
+        <div class="p-4">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="text-lg font-semibold text-white">🌍 International</h3>
+                {% if intl.processing > 0 %}
+                <span class="text-blue-400 status-pulse">🔄</span>
+                {% elif intl.published == intl.ranked and intl.ranked > 0 %}
+                <span class="text-green-400">✅</span>
+                {% elif intl.ranked > 0 %}
+                <span class="text-yellow-400">⏳</span>
+                {% else %}
+                <span class="text-gray-500">—</span>
+                {% endif %}
+            </div>
+            
+            <!-- Progress Pipeline -->
+            <div class="space-y-2 text-sm">
+                <div class="flex items-center justify-between">
+                    <span class="text-gray-400">Gathered</span>
+                    <span class="text-gray-200">{{ intl.gathered }}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-gray-400">Compiled</span>
+                    <span class="text-gray-200">{{ intl.compiled }}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-gray-400">Ranked</span>
+                    <span class="text-gray-200">{{ intl.ranked }}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-gray-400">Researched</span>
+                    <span class="text-gray-200">{{ intl.researched }}/{{ intl.ranked }}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-gray-400">Written</span>
+                    <span class="text-gray-200">{{ intl.written }}/{{ intl.ranked }}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-gray-400">Published</span>
+                    <span class="text-green-400 font-medium">{{ intl.published }}/{{ intl.ranked }}</span>
+                </div>
+                {% if intl.discarded > 0 %}
+                <div class="flex items-center justify-between">
+                    <span class="text-gray-400">Discarded</span>
+                    <span class="text-gray-400 font-medium">{{ intl.discarded }}</span>
+                </div>
+                {% endif %}
+                {% if intl.rejected > 0 %}
+                <div class="flex items-center justify-between">
+                    <span class="text-red-400">Rejected</span>
+                    <span class="text-red-400 font-medium">{{ intl.rejected }}</span>
+                </div>
+                {% endif %}
+            </div>
+            
+            <!-- Progress Bar -->
+            {% if intl.ranked > 0 %}
+            <div class="mt-3 h-2 bg-gray-700 rounded-full overflow-hidden">
+                <div class="h-full bg-gradient-to-r from-purple-500 to-purple-400 transition-all duration-500"
+                     style="width: {{ (intl.published / intl.ranked * 100)|int }}%"></div>
+            </div>
+            {% endif %}
+        </div>
+    </a>
+    {% endif %}
+
+    <!-- Recent Pipeline Ticks -->
+    {% if overview.recent_ticks %}
+    <div class="bg-vnn-dark rounded-lg border border-gray-700 overflow-hidden">
+        <div class="px-4 py-3 border-b border-gray-700">
+            <h3 class="text-lg font-semibold text-white">Recent Pipeline Ticks</h3>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+                <thead class="bg-gray-800/50">
+                    <tr>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Time</th>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Country</th>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Stage</th>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Result</th>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Actions</th>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Duration</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-800">
+                    {% for tick in overview.recent_ticks %}
+                    <tr class="hover:bg-gray-800/50 transition">
+                        <td class="px-4 py-3 text-gray-400">{{ tick.timestamp[:19]|replace('T', ' ') }}</td>
+                        <td class="px-4 py-3 text-gray-300">{{ tick.target_name }}</td>
+                        <td class="px-4 py-3 text-gray-300">{{ tick.final_stage_id or '—' }}</td>
+                        <td class="px-4 py-3">
+                            {% if tick.failures > 0 %}
+                            <span class="text-red-400">{{ tick.final_status }}</span>
+                            {% elif tick.actions_executed > 0 %}
+                            <span class="text-green-400">{{ tick.final_status }}</span>
+                            {% else %}
+                            <span class="text-gray-500">{{ tick.final_status }}</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-4 py-3 text-gray-300">{{ tick.actions_executed }}/{{ tick.stages_checked }}</td>
+                        <td class="px-4 py-3 text-gray-400">{{ tick.duration_ms }} ms</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Recent Stories Table -->
+    <div class="bg-vnn-dark rounded-lg border border-gray-700 overflow-hidden">
+        <div class="px-4 py-3 border-b border-gray-700">
+            <h3 class="text-lg font-semibold text-white">All Stories</h3>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+                <thead class="bg-gray-800/50">
+                    <tr>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Status</th>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Rank</th>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Country</th>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Title</th>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Category</th>
+                        <th class="px-4 py-3 text-left text-gray-400 font-medium">Rejections</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-800">
+                    {% for country_key, country in countries.items() %}
+                    {% for story in country.stories %}
+                    <tr class="hover:bg-gray-800/50 transition">
+                        <td class="px-4 py-3">
+                            <span title="{{ story.state }}">{{ story.status_icon }}</span>
+                        </td>
+                        <td class="px-4 py-3 text-gray-300">#{{ story.rank }}</td>
+                        <td class="px-4 py-3 text-gray-300">{{ country.name }}</td>
+                        <td class="px-4 py-3">
+                            <a href="/story/{{ story.story_id }}?country={{ story.country }}" 
+                               class="text-blue-400 hover:text-blue-300 hover:underline">
+                                {{ story.title[:60] }}{% if story.title|length > 60 %}...{% endif %}
+                            </a>
+                        </td>
+                        <td class="px-4 py-3 text-gray-400">{{ story.category }}</td>
+                        <td class="px-4 py-3">
+                            {% if story.rejection_count > 0 %}
+                            <span class="text-red-400">{{ story.rejection_count }}×</span>
+                            {% else %}
+                            <span class="text-gray-600">—</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    // Auto-refresh every 30 seconds
+    setTimeout(() => location.reload(), 30000);
+    
+    async function togglePipeline() {
+        const button = document.getElementById('pipeline-toggle');
+        const icon = document.getElementById('toggle-icon');
+        const text = document.getElementById('toggle-text');
+        
+        // Disable button during request
+        button.disabled = true;
+        button.classList.add('opacity-50');
+        
+        try {
+            const response = await fetch('/api/pipeline/toggle', { method: 'POST' });
+            const data = await response.json();
+            
+            if (data.enabled) {
+                button.className = 'flex items-center gap-2 px-4 py-2 rounded-lg border transition-all duration-200 bg-green-900/40 border-green-600 hover:bg-green-900/60';
+                icon.textContent = '▶️';
+                text.textContent = 'Running';
+                text.className = 'text-green-300 font-medium';
+            } else {
+                button.className = 'flex items-center gap-2 px-4 py-2 rounded-lg border transition-all duration-200 bg-red-900/40 border-red-600 hover:bg-red-900/60';
+                icon.textContent = '⏸️';
+                text.textContent = 'Paused';
+                text.className = 'text-red-300 font-medium';
+            }
+        } catch (error) {
+            console.error('Failed to toggle pipeline:', error);
+            alert('Failed to toggle pipeline. Please try again.');
+        } finally {
+            button.disabled = false;
+            button.classList.remove('opacity-50');
+        }
+    }
+</script>
+{% endblock %}

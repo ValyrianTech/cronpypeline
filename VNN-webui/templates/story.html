@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+
+{% block title %}{% if story.story %}{{ story.story.title }}{% else %}Story not found{% endif %} - VNN Dashboard{% endblock %}
+
+{% block content %}
+{% if story.error %}
+<div class="space-y-6">
+    <nav class="flex items-center space-x-2 text-sm">
+        <a href="/" class="text-gray-400 hover:text-white transition">Dashboard</a>
+        <span class="text-gray-600">›</span>
+        <span class="text-white">Story</span>
+    </nav>
+    <div class="bg-red-900/40 border border-red-600 rounded-lg p-6">
+        <p class="text-red-200 font-medium">{{ story.error }}</p>
+    </div>
+</div>
+{% else %}
+<div class="space-y-8">
+    <!-- Breadcrumb -->
+    <nav class="flex items-center space-x-2 text-sm">
+        <a href="/" class="text-gray-400 hover:text-white transition">Dashboard</a>
+        <span class="text-gray-600">›</span>
+        <a href="/country/{{ story.story.country }}" class="text-gray-400 hover:text-white transition">
+            {{ story.story.country|replace('_', ' ')|title }}
+        </a>
+        <span class="text-gray-600">›</span>
+        <span class="text-white">Story</span>
+    </nav>
+
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+        <div class="flex-1">
+            <div class="flex items-center gap-3 mb-2">
+                <span class="text-3xl">{{ story.story.status_icon }}</span>
+                <span class="text-sm px-3 py-1 rounded-full 
+                    {% if story.story.state == 'published' %}bg-green-900/50 text-green-300 border border-green-700
+                    {% elif story.story.state == 'discarded' %}bg-gray-700 text-gray-300 border border-gray-600
+                    {% elif story.story.state == 'publishing' %}bg-yellow-900/50 text-yellow-300 border border-yellow-700
+                    {% elif story.story.state == 'writing' %}bg-orange-900/50 text-orange-300 border border-orange-700
+                    {% elif story.story.state == 'researching' %}bg-blue-900/50 text-blue-300 border border-blue-700
+                    {% else %}bg-gray-700 text-gray-300 border border-gray-600{% endif %}">
+                    {{ story.story.status_label }}
+                </span>
+                {% if story.story.rank %}
+                <span class="text-sm px-3 py-1 rounded-full bg-vnn-gold/20 text-vnn-gold border border-vnn-gold/50">
+                    Rank #{{ story.story.rank }}
+                </span>
+                {% endif %}
+            </div>
+            <h1 class="text-2xl font-bold text-white">{{ story.story.title }}</h1>
+            <p class="text-gray-400 mt-1">{{ story.story.story_id }} • {{ story.story.article_count }} source{% if story.story.article_count != 1 %}s{% endif %}</p>
+            {% if story.story.summary %}
+            <p class="text-gray-300 mt-3">{{ story.story.summary }}</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Status Cards -->
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div class="bg-vnn-dark rounded-lg border border-gray-700 p-4 text-center">
+            <div class="text-2xl mb-1">{% if story.story.has_research %}✅{% else %}⏳{% endif %}</div>
+            <div class="text-sm text-gray-400">Research</div>
+        </div>
+        <div class="bg-vnn-dark rounded-lg border border-gray-700 p-4 text-center">
+            <div class="text-2xl mb-1">{% if story.story.has_article or story.story.has_rejected %}✅{% else %}⏳{% endif %}</div>
+            <div class="text-sm text-gray-400">Article</div>
+        </div>
+        <div class="bg-vnn-dark rounded-lg border border-gray-700 p-4 text-center">
+            <div class="text-2xl mb-1">{% if story.story.has_published %}✅{% elif story.story.has_rejected %}❌{% else %}⏳{% endif %}</div>
+            <div class="text-sm text-gray-400">Published</div>
+        </div>
+        <div class="bg-vnn-dark rounded-lg border border-gray-700 p-4 text-center">
+            <div class="text-2xl mb-1">{% if story.story.is_processing %}🔄{% else %}—{% endif %}</div>
+            <div class="text-sm text-gray-400">Processing</div>
+        </div>
+    </div>
+
+    <!-- Processing Info -->
+    {% if story.story.is_processing and story.story.processing_info %}
+    <div class="bg-blue-900/40 border border-blue-600 rounded-lg p-4">
+        <div class="flex items-center space-x-3">
+            <span class="text-2xl status-pulse">🔄</span>
+            <div>
+                <p class="text-blue-200 font-medium">Currently being processed</p>
+                <p class="text-blue-300 text-sm">Queued as {{ story.story.processing_info.entry_id }}</p>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Published Info -->
+    {% if story.published %}
+    <div class="bg-green-900/40 border border-green-600 rounded-lg p-4 space-y-2">
+        <div class="flex items-center space-x-3">
+            <span class="text-2xl">✅</span>
+            <p class="text-green-200 font-medium">Published {{ story.published.published_at[:19]|replace('T', ' ') }} UTC</p>
+        </div>
+        {% if story.published.api_response %}
+        <p class="text-green-300 text-sm">
+            <span class="font-medium">Slug:</span> {{ story.published.api_response.slug }}
+            {% if story.published.api_response.committed %}• committed{% endif %}
+            {% if story.published.api_response.pushed %}• pushed{% endif %}
+        </p>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <!-- Rejection Info -->
+    {% if story.story.has_rejected %}
+    <div class="bg-red-900/40 border border-red-600 rounded-lg p-4 space-y-4">
+        <div class="flex items-center space-x-3">
+            <span class="text-2xl">❌</span>
+            <p class="text-red-200 font-medium">This article was rejected and needs revision</p>
+        </div>
+        
+        {% if story.revision_notes %}
+        <div class="bg-red-950/50 rounded p-4">
+            <h4 class="text-red-300 font-medium mb-2">Revision Notes</h4>
+            <pre class="text-red-200 text-sm whitespace-pre-wrap">{{ story.revision_notes }}</pre>
+        </div>
+        {% endif %}
+        
+        {% if story.rejection_log %}
+        <div class="bg-red-950/50 rounded p-4">
+            <h4 class="text-red-300 font-medium mb-2">Rejection History ({{ story.rejection_log|length }} rejections)</h4>
+            <div class="space-y-2">
+                {% for rejection in story.rejection_log %}
+                <div class="text-sm">
+                    <span class="text-red-400">{{ rejection.rejected_at }}</span>
+                    <p class="text-red-200 mt-1">{{ rejection.reason }}</p>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <!-- Content Tabs -->
+    <div x-data="{ tab: '{% if story.article_content %}article{% elif story.rejected_content %}rejected{% elif story.research_content %}research{% else %}info{% endif %}' }">
+        <!-- Tab Navigation -->
+        <div class="flex border-b border-gray-700 mb-4">
+            {% if story.article_content %}
+            <button @click="tab = 'article'" 
+                    :class="tab === 'article' ? 'border-b-2 border-blue-500 text-white' : 'text-gray-400 hover:text-white'"
+                    class="px-4 py-2 font-medium transition">
+                📄 Article
+            </button>
+            {% endif %}
+            {% if story.rejected_content %}
+            <button @click="tab = 'rejected'" 
+                    :class="tab === 'rejected' ? 'border-b-2 border-red-500 text-white' : 'text-gray-400 hover:text-white'"
+                    class="px-4 py-2 font-medium transition">
+                ❌ Rejected Article
+            </button>
+            {% endif %}
+            {% if story.research_content %}
+            <button @click="tab = 'research'" 
+                    :class="tab === 'research' ? 'border-b-2 border-green-500 text-white' : 'text-gray-400 hover:text-white'"
+                    class="px-4 py-2 font-medium transition">
+                📚 Research
+            </button>
+            {% endif %}
+        </div>
+
+        <!-- Tab Content -->
+        {% if story.article_content %}
+        <div x-show="tab === 'article'" class="bg-vnn-dark rounded-lg border border-gray-700 p-6">
+            <pre class="text-gray-200 text-sm whitespace-pre-wrap font-mono overflow-x-auto">{{ story.article_content }}</pre>
+        </div>
+        {% endif %}
+
+        {% if story.rejected_content %}
+        <div x-show="tab === 'rejected'" class="bg-vnn-dark rounded-lg border border-red-900 p-6">
+            <pre class="text-gray-200 text-sm whitespace-pre-wrap font-mono overflow-x-auto">{{ story.rejected_content }}</pre>
+        </div>
+        {% endif %}
+
+        {% if story.research_content %}
+        <div x-show="tab === 'research'" class="bg-vnn-dark rounded-lg border border-gray-700 p-6">
+            <pre class="text-gray-200 text-sm whitespace-pre-wrap font-mono overflow-x-auto">{{ story.research_content }}</pre>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- File Path -->
+    <div class="bg-gray-800/50 rounded-lg p-4">
+        <p class="text-gray-400 text-sm">
+            <span class="font-medium">Path:</span> 
+            <code class="text-gray-300 ml-2">{{ story.story.path }}</code>
+        </p>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
+{% endblock %}
