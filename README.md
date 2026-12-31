@@ -1085,6 +1085,8 @@ The queue actions decline to queue an agent when there is nothing left to do, re
 
 **VNN pipeline config**: A full example config is available at `configs/vnn_pipeline.json` with all VNN country-level stages (gathering → ranking → compilation → research → writing → publishing → revision), composite hooks, target locking, registry-based country targets, and Serendipity-compatible queue entries. The pipeline date is always today (UTC).
 
+**VNN pipeline guide**: `docs/VNN_PIPELINE.md` documents the whole pipeline end to end — the workspace layout, every stage with its trigger, agent, completion and processing markers, the story state machine, the enable/disable toggle, the hooks, and the helper scripts each agent uses.
+
 ## Package structure
 
 ```
